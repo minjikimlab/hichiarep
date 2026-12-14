@@ -107,7 +107,7 @@ def compare(
     ssp: float = None,
     num_cores: int = 1,
     param_str: str = None,
-    report_conv_it: bool = False,
+    report_stationary_dist: bool = False,
     live_bin_rule: str = 'either',
     min_live_bins: int = 10,
     shapley: bool = False
@@ -187,14 +187,15 @@ def compare(
         Ignored for samples loaded for a genomic_location, which hold a single window
     param_str : str
         Parameter string that is the subfolder name under output_dir
-    report_conv_it : bool
-        Whether to report the iteration at which the random walk of each sample
-        converged, i.e. the smallest k with
+    report_stationary_dist : bool
+        Whether to report how far the random walk of each sample is from its stationary
+        distribution, as the total variation distance
 
-            ||P^(k+1) - P^k||_F / ||P^k||_F < 1e-6
+            0.5 * || P^mu x - pi ||_1,   pi_i = deg_i / sum(deg)  (per connected component)
 
-        Written as two extra columns in the per-window score files.
-        Only applies to method='random_walk'
+        between the walked PMF and the closed form limit of the walk. Written as two extra
+        columns (stationary_dist_<sample>) in the per-window score files, nan for a window
+        whose graph has an isolated node. Only applies to method='random_walk'
     live_bin_rule : str
         A bin is dead on one side of a window pair if its column of the coverage
         weighted adjacency matrix (before the blur) sums to 0. Dead bins are removed
@@ -315,7 +316,7 @@ def compare(
                                      ssp=ssp,
                                      num_cores=num_cores,
                                      param_str=param_str,
-                                     report_conv_it=report_conv_it,
+                                     report_stationary_dist=report_stationary_dist,
                                      live_bin_rule=live_bin_rule,
                                      min_live_bins=min_live_bins,
                                      shapley=shapley)

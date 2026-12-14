@@ -40,7 +40,7 @@ COVERAGE_WEIGHTING = 'mult'  # A_ij * (b_i + b_j)
 GAMMA = None                 # only used by the other coverage weightings
 LIVE_BIN_RULE = 'either'     # drop bins dead on either side of a window pair
 MIN_LIVE_BINS = 10           # windows with fewer live bins are skipped (nan)
-REPORT_CONV_IT = False      # whether to report the iteration at which the random walk converged
+REPORT_STATIONARY_DIST = False  # whether to report the distance of each random walk to its stationary distribution
 
 @click.command()
 @click.version_option(hichiarep.__version__)
@@ -109,7 +109,7 @@ def main(input_data_file, chrom_size_file, compare_list_file, window_size, bin_s
                               mu=mu, compare_method=compare_method, cross=CROSS,
                               ssp=ssp,
                               num_cores=num_cores, param_str=param_str,
-                              report_conv_it=REPORT_CONV_IT,
+                              report_stationary_dist=REPORT_STATIONARY_DIST,
                               live_bin_rule=LIVE_BIN_RULE, min_live_bins=MIN_LIVE_BINS,
                               shapley=shapley)
 

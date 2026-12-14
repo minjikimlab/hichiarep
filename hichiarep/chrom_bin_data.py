@@ -331,16 +331,13 @@ def pmf(x):
     x /= x.sum()
     return x
 
-def random_walk(A, p, tol=1, report_conv_it=False, b=None, conv_tol=1e-6, max_iter=1000):
+def random_walk(A, p, tol=1):
     """
     Helper function for GSP methods
 
-    Builds the (column-stochastic) transition matrix P from A and returns P^p
-
-    Optionally reports the iteration at which the walk converges, i.e. the
-    smallest k with
-
-        ||A_{k+1} - A_k||_F / ||A_k||_F < conv_tol,   A_k = P^k
+    Builds the (column-stochastic) transition matrix P = A D^-1 from A and returns P^p.
+    A node whose degree is <= `tol` is isolated: its column of P is replaced by the unit
+    vector, so it keeps whatever mass it holds (an absorbing node)
 
     Parameters
     ----------
@@ -350,23 +347,11 @@ def random_walk(A, p, tol=1, report_conv_it=False, b=None, conv_tol=1e-6, max_it
         Power to raise the transition matrix to
     tol : float
         Degree below which a node is considered isolated
-    report_conv_it : bool
-        Whether to also compute the converged iteration. This walks the powers
-        of P one at a time and is therefore only done when requested
-    conv_tol : float
-        Relative Frobenius tolerance for the convergence criterion
-    max_iter : int
-        Maximum k to try before giving up on convergence
-    b : np.ndarray
-        Initial vector for the random walk to compute the convergence criterion
 
     Returns
     -------
     K : np.ndarray
         P^p
-    converged_it : int or None
-        The converged iteration k. None if `report_conv_it` is False or if the
-        criterion was not met within `max_iter` iterations
     """
     deg = np.asarray(A.sum(axis=0)).ravel()
     deg_inv = np.zeros_like(deg, dtype=float) # Changed from A.dtype to float
@@ -381,61 +366,63 @@ def random_walk(A, p, tol=1, report_conv_it=False, b=None, conv_tol=1e-6, max_it
     isolated_indices = np.where(isolated_nodes)[0]
     P[isolated_indices, isolated_indices] = 1.0
 
-    K = np.linalg.matrix_power(P, p)
+    return np.linalg.matrix_power(P, p)
 
-    converged_it = None
-    predicted_it = None
-    if report_conv_it:
 
-        # The above computes the convergent criteria for the matrix, which is correct
-        # However, we can also compute the convergent criteria for the vector which may be faster
-        if b is None:
-            # Raise error
-            print("Error: b must be provided when report_conv_it is True")
-            raise ValueError("b must be provided when report_conv_it is True")
+def stationary_distribution(A, b, tol=1):
+    """
+    Helper function for GSP methods
 
-        n_comp, _ = connected_components(P != 0, directed=False)
+    Closed form limit of the random walk of `random_walk` started from the PMF b, i.e.
+    lim_k P^k b with P = A D^-1 built from the symmetric A.
 
-        ev = np.linalg.eigvals(P)
-        ev = ev[np.argsort(-np.abs(ev))]
-        unit, tail = ev[:n_comp], ev[n_comp:]
+    On each connected component C of A the walk is a reversible chain whose stationary
+    distribution is proportional to the degree, and the mass that b puts on C stays on C:
 
-        if not np.allclose(np.abs(unit), 1.0, atol=1e-5):
-            raise RuntimeError(
-                f"expected {n_comp} unit eigenvalues, got moduli "
-                f"{np.abs(unit)}; P may not be column-stochastic"
-            )
-        
+        pi_i = (sum_{j in C} b_j) * deg_i / sum_{j in C} deg_j,   i in C
 
-        # Capture periodicity by checking if any eigenvalues are on the unit circle but not equal to 1
-        # ev = np.linalg.eigvals(P)
-        # on_circle = np.abs(np.abs(ev) - 1.0) < 1e-8
-        on_circle = (np.abs(np.abs(tail) - 1.0) < 1e-6) & (np.abs(tail - 1.0) > 1e-6)
+    No eigendecomposition or iteration is involved. The limit assumes each component is
+    aperiodic, which holds as soon as one of its nodes has a self-loop (the 3x3 blur of
+    `_random_walk_score` gives one to every node with a contact next to the diagonal).
 
-        if np.any(on_circle):
-            converged_it = -1
-            predicted_it = -1
-        else:
-            # Compute the predicted convergence iteration based on the second largest eigenvalue
-            lambda2 = np.abs(tail[0]) if tail.size else 0.0
+    Parameters
+    ----------
+    A : np.ndarray
+        Dense symmetric adjacency matrix, the one `random_walk` is given
+    b : np.ndarray
+        PMF the walk starts from
+    tol : float
+        Degree below which a node is isolated (as in `random_walk`)
 
-            if lambda2 <= 0:
-                predicted_it = 1 # Converged after 1 step
-            else:
-                predicted_it = np.round(np.log(conv_tol) / np.log(lambda2)).astype(int)
-                if predicted_it < 0:
-                    # Invalid predicted iteration, set to max_iter
-                    predicted_it = None
-                
-            b_k = P @ b  
-            for k in range(1, max_iter + 1):
-                b_next = P @ b_k
-                if np.linalg.norm(b_next - b_k) / np.linalg.norm(b_k) < conv_tol:
-                    converged_it = k
-                    break
-                b_k = b_next
+    Returns
+    -------
+    np.ndarray or None
+        The stationary PMF. None if A has an isolated node: such a node absorbs the mass
+        of its component, so the limit is degenerate and the walk reaches it only after
+        a number of steps set by the leak into the node
+    """
+    deg = np.asarray(A.sum(axis=0), dtype=float).ravel()
+    if np.any(deg <= tol):
+        return None
 
-    return K, converged_it, predicted_it
+    n_comp, labels = connected_components(A != 0, directed=False)
+    if n_comp == 1:
+        return deg / deg.sum()
+
+    mass = np.bincount(labels, weights=b, minlength=n_comp)
+    deg_comp = np.bincount(labels, weights=deg, minlength=n_comp)
+    return deg * (mass / deg_comp)[labels]
+
+
+def total_variation(a, b):
+    """
+    Helper function for GSP methods
+
+    Total variation distance 0.5 * ||a - b||_1 between the PMFs a and b, in [0, 1]:
+    the largest difference in probability the two assign to any set of bins, i.e.
+    the fraction of mass that has to move to turn one into the other
+    """
+    return 0.5 * np.abs(np.asarray(a, dtype=float) - np.asarray(b, dtype=float)).sum()
 
 
 
@@ -602,10 +589,11 @@ def _random_walk_gsp_worker(args):
     -------
     score : float
         The comparison value for this window
-    converged_it : np.ndarray
-        Length 4 array holding the iteration at which the walk on each of the
-        two graphs converged. An entry is np.nan if that walk did not converge,
-        if the window was skipped, or if `report_conv_it` is False
+    stationary_dist : np.ndarray
+        Length 2 array holding, for each of the two graphs, the total variation distance
+        between the walked PMF P^p x and the stationary distribution of the walk
+        (see `stationary_distribution`). An entry is np.nan if the graph has an isolated
+        node, if the window was skipped, if p == 0, or if `report_stationary_dist` is False
     n_live : int
         Number of bins kept by the live bin mask (see `live_mask`), returned
         with every early exit too. The window weight is n_live / N
@@ -614,7 +602,7 @@ def _random_walk_gsp_worker(args):
         binding only (structure replaced by the identity) variants of the window pair,
         on the same live bins as `score`. np.nan unless `shapley_graphs` is given
     """
-    A1, x1, A2, x2, p, compare_method, cross, ssp, ssp_seed, report_conv_it, live_bin_rule, min_live_bins, shapley_graphs = args
+    A1, x1, A2, x2, p, compare_method, cross, ssp, ssp_seed, report_stationary_dist, live_bin_rule, min_live_bins, shapley_graphs = args
 
     if ssp is not None:
         A1 = A1.toarray()
@@ -630,10 +618,10 @@ def _random_walk_gsp_worker(args):
     # Live bins, from the coverage weighted A before the blur (the matrix that is walked)
     keep = live_mask(A1, A2, live_bin_rule)
 
-    score, converged_it, n_live = _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp,
-                                                     report_conv_it, min_live_bins)
+    score, stationary_dist, n_live = _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp,
+                                                        report_stationary_dist, min_live_bins)
     if shapley_graphs is None:
-        return score, converged_it, n_live, np.nan, np.nan
+        return score, stationary_dist, n_live, np.nan, np.nan
 
     # Shapley attribution: the same walk on the two ablated variants of the window pair, on the
     # live bins of the default graphs so that the three scores compare the same bins
@@ -644,10 +632,10 @@ def _random_walk_gsp_worker(args):
     W_B, _, _ = _random_walk_score(A1_B, x1, A2_B, x2, keep, p, compare_method, cross, None,
                                    False, min_live_bins)
     # Replace `p` with 0 to remove the blurring operation on the identity matrix
-    return score, converged_it, n_live, W_S, W_B
+    return score, stationary_dist, n_live, W_S, W_B
 
 
-def _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp, report_conv_it, min_live_bins):
+def _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp, report_stationary_dist, min_live_bins):
     """
     Helper function for GSP methods
 
@@ -657,10 +645,10 @@ def _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp, repo
 
     Returns
     -------
-    score, converged_it, n_live : see `_random_walk_gsp_worker`
+    score, stationary_dist, n_live : see `_random_walk_gsp_worker`
     """
     # Returned alongside every early exit below
-    no_conv = np.full(4, np.nan)
+    no_dist = np.full(2, np.nan)
     n_live = int(keep.sum())
 
     sum_x1 = np.sum(x1)
@@ -671,21 +659,21 @@ def _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp, repo
     both_zero = (np.isclose(sum_x1, 0) and np.isclose(sum_x2, 0)) or (np.isclose(max_A1, 0) and np.isclose(max_A2, 0))
     one_zero = (np.isclose(sum_x1, 0) or np.isclose(sum_x2, 0)) or (np.isclose(max_A1, 0) or np.isclose(max_A2, 0))
     if both_zero:
-        return np.nan, no_conv, n_live
+        return np.nan, no_dist, n_live
     if one_zero:
         if compare_method in ("spearman", "pearson", "OT"):
-            return 0.0, no_conv, n_live
+            return 0.0, no_dist, n_live
         elif compare_method == "jsd":
-            return 1.0, no_conv, n_live
+            return 1.0, no_dist, n_live
 
     # Skip window MUST be here because there are some more special cases
     # that the `skip_window` check did not consider first
     # if skip_window:
-    #     return np.nan, no_conv
+    #     return np.nan, no_dist
 
     # Windows with too few live bins are skipped
     if n_live < min_live_bins:
-        return np.nan, no_conv, n_live
+        return np.nan, no_dist, n_live
 
     # Only make into dense if necessary
     if ssp is None:
@@ -718,25 +706,9 @@ def _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp, repo
     if p == 0:
         K1 = np.eye(A1.shape[0], dtype=A1.dtype)
         K2 = np.eye(A2.shape[0], dtype=A2.dtype)
-        conv_it_1 = None
-        conv_it_2 = None
-        pred_it_1 = None
-        pred_it_2 = None
     else:
-        K1, conv_it_1, pred_it_1 = random_walk(A1, p, report_conv_it=report_conv_it, b=x1)
-        K2, conv_it_2, pred_it_2 = random_walk(A2, p, report_conv_it=report_conv_it, b=x2)
-
-    # A walk that never met the criterion within the budget stays nan
-    # The first two entries are for the convergence iterations, the last two are for the predicted iterations
-    converged_it = no_conv.copy()
-    if conv_it_1 is not None:
-        converged_it[0] = conv_it_1
-    if conv_it_2 is not None:
-        converged_it[1] = conv_it_2
-    if pred_it_1 is not None:
-        converged_it[2] = pred_it_1
-    if pred_it_2 is not None:
-        converged_it[3] = pred_it_2
+        K1 = random_walk(A1, p)
+        K2 = random_walk(A2, p)
 
     # Forward pass i.e. K @ x
     x11 = K1 @ x1
@@ -745,6 +717,15 @@ def _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp, repo
     # Numerical instability may not guarantee output is PMF
     x11 = pmf(x11)
     x22 = pmf(x22)
+
+    # Distance of each walked PMF to the limit of its walk. A graph with an isolated node has
+    # a degenerate limit and stays nan, so does p == 0 (no walk)
+    stationary_dist = no_dist.copy()
+    if report_stationary_dist and p > 0:
+        for side, (A, x0, x) in enumerate(((A1, x1, x11), (A2, x2, x22))):
+            pi = stationary_distribution(A, x0)
+            if pi is not None:
+                stationary_dist[side] = total_variation(x, pi)
 
     if cross:
         # cross terms
@@ -757,10 +738,10 @@ def _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp, repo
         val_a = compare_signals(x11, x12, compare_method, positions)
         val_b = compare_signals(x22, x21, compare_method, positions)
 
-        return 0.5 * (val_a + val_b), converged_it, n_live
+        return 0.5 * (val_a + val_b), stationary_dist, n_live
 
     # Direct
-    return compare_signals(x11, x22, compare_method, positions), converged_it, n_live
+    return compare_signals(x11, x22, compare_method, positions), stationary_dist, n_live
 
 
 def laplacian_sparse(A, laplacian_type):
@@ -1423,7 +1404,7 @@ class ChromBinData:
     
 
     def gsp_batch(self, o_chrom, kernel_type, mu, compare_method, cross, ssp, num_cores=1,
-                  report_conv_it=False, live_bin_rule='either', min_live_bins=10, shapley=False):
+                  report_stationary_dist=False, live_bin_rule='either', min_live_bins=10, shapley=False):
         """
         Computes the GSP distances on batches of graphs.
         Uses sparse matrices directly for efficiency with expm_multiply.
@@ -1450,9 +1431,10 @@ class ChromBinData:
             Window i is subsampled with the seed (crc32 of the sample and chromosome names, i)
         num_cores : int
             Number of cores to use
-        report_conv_it : bool
-            Whether to also report the iteration at which the random walk converged
-            for each window. Only applies to kernel_type == "random_walk"
+        report_stationary_dist : bool
+            Whether to also report, for each window and each sample, the total variation
+            distance between the walked PMF and the stationary distribution of the walk
+            (see `stationary_distribution`). Only applies to kernel_type == "random_walk"
         live_bin_rule : str
             Which dead bins to drop from a window pair before the random walk:
             'either', 'both' or 'none' (see `live_mask`).
@@ -1473,9 +1455,9 @@ class ChromBinData:
             (M,) array of window weights. For kernel_type == "random_walk" this is
             beta = n_live / N, the fraction of bins kept by the live bin mask.
             Otherwise all ones
-        converged_it : np.ndarray
-            (M, 4) array holding the converged iteration of the random walk on
-            each of the two samples. All nan if not reported/applicable
+        stationary_dist : np.ndarray
+            (M, 2) array holding the distance of the random walk of each of the two
+            samples to its stationary distribution. All nan if not reported/applicable
         shapley_scores : np.ndarray
             (M, 2) array holding W_S and W_B of every window. All nan if `shapley` is False
         """
@@ -1516,7 +1498,7 @@ class ChromBinData:
 
         tasks = [
             (adj_list1[i], weights1[i].copy(), adj_list2[i], weights2[i].copy(), mu, compare_method, cross, ssp,
-             (pair_seed, i), report_conv_it, live_bin_rule, min_live_bins, shapley_graphs[i])
+             (pair_seed, i), report_stationary_dist, live_bin_rule, min_live_bins, shapley_graphs[i])
             for i in range(M)
         ]
 
@@ -1526,9 +1508,8 @@ class ChromBinData:
         elif kernel_type != "random_walk":
             raise ValueError(f'Unknown kernel type: {kernel_type}')
 
-        # Only the random walk worker reports the converged iteration
-        # The first two entries are for the convergence iterations, the last two are for the predicted iterations
-        converged_it = np.full((M, 4), np.nan)
+        # Only the random walk worker reports the distance to the stationary distribution
+        stationary_dist = np.full((M, 2), np.nan)
 
         if num_cores > 1:
             with _make_pool(num_cores) as pool:
@@ -1547,13 +1528,13 @@ class ChromBinData:
 
         if kernel_type == "random_walk":
             distances = np.array([r[0] for r in results])
-            converged_it = np.array([r[1] for r in results], dtype=float).reshape(M, 4)
+            stationary_dist = np.array([r[1] for r in results], dtype=float).reshape(M, 2)
             # Window weight beta = n_live / N, the fraction of bins kept by the live bin mask
             window_weights = np.array([r[2] for r in results], dtype=float) / N
             # W_S, W_B (nan unless `shapley`)
             shapley_scores = np.array([r[3:5] for r in results], dtype=float).reshape(M, 2)
 
-        return distances, window_weights, converged_it, shapley_scores
+        return distances, window_weights, stationary_dist, shapley_scores
     
     def wasserstein_batch(self, o_chrom, feat, weight, num_cores=1):
         """
@@ -1651,7 +1632,7 @@ class ChromBinData:
         weight: str = 'uniform',
         ssp: float = None,
         num_cores: int = 1,
-        report_conv_it: bool = False,
+        report_stationary_dist: bool = False,
         live_bin_rule: str = 'either',
         min_live_bins: int = 10,
         shapley: bool = False
@@ -1700,9 +1681,10 @@ class ChromBinData:
             If specified as a float between 0 and 1, then that initial subsampling is done
             to ensure the read depth is identical between any two pairs.
             Additional subsampling is done that is a proportion of this common read depth.
-        report_conv_it : bool
-            Whether to also report the converged iteration of the random walk for
-            each window (only applies to method == 'random_walk')
+        report_stationary_dist : bool
+            Whether to also report the distance of the random walk of each sample to its
+            stationary distribution for each window (only applies to method == 'random_walk',
+            see `gsp_batch`)
         live_bin_rule : str
             Which dead bins to drop from a window pair before the random walk:
             'either', 'both' or 'none' (only applies to method == 'random_walk')
@@ -1725,10 +1707,10 @@ class ChromBinData:
                 Array of maximum graph values for each window in this chromosome
             - o_max_graph : np.ndarray (deprecated)
                 Array of maximum graph values for each window in the other chromosome
-            - converged_it : np.ndarray
-                (M, 4) array holding the converged iteration of the random walk on
-                this chromosome and on the other chromosome, for each window.
-                All nan when not reported/applicable
+            - stationary_dist : np.ndarray
+                (M, 2) array holding the total variation distance of the random walk on
+                this chromosome and on the other chromosome to its stationary distribution,
+                for each window. All nan when not reported/applicable
             - shapley_scores : np.ndarray
                 (M, 2) array holding W_S and W_B of every window.
                 All nan when not computed/applicable
@@ -1773,9 +1755,9 @@ class ChromBinData:
 
         elif method in ["diffusion", "random_walk"]:
 
-            distances, window_weights, converged_it, shapley_scores = self.gsp_batch(o_chrom, kernel_type=method, mu=mu,
+            distances, window_weights, stationary_dist, shapley_scores = self.gsp_batch(o_chrom, kernel_type=method, mu=mu,
                                                        compare_method=compare_method, cross=cross, ssp=ssp,
-                                                       num_cores=num_cores, report_conv_it=report_conv_it,
+                                                       num_cores=num_cores, report_stationary_dist=report_stationary_dist,
                                                        live_bin_rule=live_bin_rule, min_live_bins=min_live_bins,
                                                        shapley=shapley)
 
@@ -1787,7 +1769,7 @@ class ChromBinData:
             # For DW, we don't have max_graphs in the same sense as FGW
             # Lets return array of same shape of nans
             nans = np.full_like(distances, np.nan)
-            result = (distances, window_weights, nans, nans, converged_it, shapley_scores)
+            result = (distances, window_weights, nans, nans, stationary_dist, shapley_scores)
 
         elif method == "w":
 

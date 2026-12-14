@@ -1140,7 +1140,7 @@ class GenomeBinData:
             ssp: float = None,
             num_cores: int = 1,
             param_str: str = '',
-            report_conv_it: bool = False,
+            report_stationary_dist: bool = False,
             live_bin_rule: str = 'either',
             min_live_bins: int = 10,
             shapley: bool = False,
@@ -1160,9 +1160,10 @@ class GenomeBinData:
 
         Each chromosome is weighted equally
 
-        If `report_conv_it` is True (only meaningful for method='random_walk'),
-        the per-window score files gain 4 columns holding the iteration at
-        which the random walk of each sample converged
+        If `report_stationary_dist` is True (only meaningful for method='random_walk'),
+        the per-window score files gain the columns stationary_dist_<sample> holding, for
+        each sample, the total variation distance between the walked PMF and the stationary
+        distribution of its random walk (nan for a window whose graph has an isolated node)
 
         If `shapley` is True (method='random_walk' only, both samples loaded with shapley=True),
         the per-window score files gain the columns W_S, W_B (scores of the structure only and
@@ -1209,7 +1210,7 @@ class GenomeBinData:
             log.info(f"Comparing {chrom_name} ...")
 
             # Returns a list of distance values for each window comp
-            dist_values_windows, weights, max_graph, o_max_graph, converged_it, shapley_scores = self.chrom_dict[chrom_name].compare(
+            dist_values_windows, weights, max_graph, o_max_graph, stationary_dist, shapley_scores = self.chrom_dict[chrom_name].compare(
                 o_chrom=o_loop_data.chrom_dict[chrom_name],
                 alpha=alpha,
                 method=method,
@@ -1227,7 +1228,7 @@ class GenomeBinData:
                 cross=cross,
                 ssp=ssp,
                 num_cores=num_cores,
-                report_conv_it=report_conv_it,
+                report_stationary_dist=report_stationary_dist,
                 live_bin_rule=live_bin_rule,
                 min_live_bins=min_live_bins,
                 shapley=shapley
@@ -1255,9 +1256,9 @@ class GenomeBinData:
             window_starts = self.chrom_dict[chrom_name].window_locations[:, 0]
             window_ends = self.chrom_dict[chrom_name].window_locations[:, 1]
 
-            # Column names for the converged iteration of each sample's random walk
-            conv_it_cols = f'\tconverged_it_{self.sample_name}\tconverged_it_{o_loop_data.sample_name}' \
-                if report_conv_it else ''
+            # Column names for the distance of each sample's random walk to its stationary distribution
+            stationary_dist_cols = f'\tstationary_dist_{self.sample_name}\tstationary_dist_{o_loop_data.sample_name}' \
+                if report_stationary_dist else ''
             # Column names for the Shapley attribution
             shapley_cols = '\tW_S\tW_B\talpha_shapley' if shapley else ''
 
@@ -1265,7 +1266,7 @@ class GenomeBinData:
                       f'{comparison_name}_{chrom_name}.txt', 'w') as out_file:
                 out_file.write(
                     f'chrom_name\twindow_start\twindow_end\t'
-                    f'{method}_score\tbeta\tbeta_pmf{conv_it_cols}{shapley_cols}\n')
+                    f'{method}_score\tbeta\tbeta_pmf{stationary_dist_cols}{shapley_cols}\n')
                 for i in range(len(dist_values_windows)):
                     window_start = window_starts[i]
                     window_end = window_ends[i]
@@ -1273,8 +1274,8 @@ class GenomeBinData:
                     weight = weights[i] # beta = n_live / N (random_walk)
                     # max_window = max_graph[i] # deprecated
                     # o_max_window = o_max_graph[i] # deprecated
-                    conv_it_values = f'\t{converged_it[i, 0]}\t{converged_it[i, 1]}\t{converged_it[i, 2]}\t{converged_it[i, 3]}' \
-                        if report_conv_it else ''
+                    stationary_dist_values = f'\t{stationary_dist[i, 0]}\t{stationary_dist[i, 1]}' \
+                        if report_stationary_dist else ''
                     shapley_values = ''
                     if shapley:
                         # W_SB is the window score. alpha only when all three scores are defined
@@ -1284,7 +1285,7 @@ class GenomeBinData:
                         shapley_values = f'\t{W_S}\t{W_B}\t{alpha_shapley}'
                     out_file.write(f'{chrom_name}\t{window_start}\t{window_end}'
                                    f'\t{dist_value}\t{weight}\t{beta_pmf[i]}'
-                                   f'{conv_it_values}{shapley_values}\n')
+                                   f'{stationary_dist_values}{shapley_values}\n')
 
         with open(f'{output_dir}/{param_str}/scores/chromosomes/'
                   f'{comparison_name}.txt', 'w') as out_file:
