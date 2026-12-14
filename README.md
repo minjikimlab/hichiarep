@@ -45,6 +45,7 @@ dependencies:
   - numpy>=2.2,<2.3
   - scipy>=1.15,<1.16
   - matplotlib>=3.10,<3.11
+  - pandas>=2.2,<3
   - click
   - pybedgraph>=0.5
   - pybedtools>=0.12
@@ -168,7 +169,7 @@ The main program will then take the generated **pairs file** and **sample input 
 | `--mu` | float (5) | Random walk steps or diffusion time parameter |
 | `--compare-method` | str ("spearman") | Signal comparison method: "spearman", "pearson", "jsd" or "OT" (earth mover's distance, needs `pip install POT`) |
 | `--ba-mult` | int (1) | Multiplier for binding affinity values (use if values are <1) |
-| `--num-cores` | int (1) | Number of cores for parallel processing |
+| `--num-cores` | int (1) | Number of cores for parallel processing: samples loaded at the same time, then worker processes that score the windows |
 | `--diagnostic-plots` | bool (True) | Save diagnostic plots of peak arrays |
 | `--min-hic-value` | int (1) | Minimum Hi-C value to consider a valid interaction |
 | `--min-bedgraph-value` | int (1) | Minimum bedgraph value to consider valid binding affinity |
@@ -230,7 +231,7 @@ HiChIA-Rep can compare a single genomic region (as opposed to a sliding window) 
 
 - `start`, `end` is half open genomic interval [start, end) (e.g. BED).
 - The genomic span is restricted to be ≥20 kb between 10 and 1000 bins (e.g. between 100kb and 10Mb at 10kb bin_size)
-- `window_size`, `--window-stride`, `chroms_to_load`, `--num-cores` are deactivated.
+- `window_size`, `--window-stride`, `chroms_to_load` are deactivated, and `--num-cores` only sets how many samples are loaded at the same time.
 - The window score is expected to be dependent with the number of bins, so it is recommended to compare with scores of the same number of bins (number of bins = genomic span / bin size).
 
 

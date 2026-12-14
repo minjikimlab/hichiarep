@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import EngFormatter, FuncFormatter
 
 from .chrom_bin_data import ChromBinData
+from .binned_bedgraph import read_binned_max
 
 log = logging.getLogger()
 
@@ -298,10 +299,14 @@ def coverage_weighting_variation(A, b, method, gamma=None, print_debug=False, ou
         i_idx = rng.integers(0, N, size=num_samples)
         j_idx = rng.integers(0, N, size=num_samples)
 
-        with open(f'{output_dir}/diagnostic/coverage_weighting_{chrom_name}.txt', 'w') as out_file:
+        # Written under a name of its own and then renamed, so that samples loaded at the same
+        # time (read_data with num_cores > 1) each replace the file instead of writing into it together
+        diagnostic_file = f'{output_dir}/diagnostic/coverage_weighting_{chrom_name}.txt'
+        with open(f'{diagnostic_file}.{os.getpid()}', 'w') as out_file:
             out_file.write(f'window\ti\tj\tA_ij\tb_i\tb_j\tout_ij\n')
             for w, i, j in zip(window_idx, i_idx, j_idx):
                 out_file.write(f'{w}\t{i}\t{j}\t{A[w, i, j]}\t{b[w, i]}\t{b[w, j]}\t{out[w, i, j]}\n')
+        os.replace(f'{diagnostic_file}.{os.getpid()}', diagnostic_file)
 
     return out
 
@@ -694,14 +699,27 @@ class GenomeBinData:
         to_remove = []
 
         # Read in binding affinity data
+        # Either the maximum of every bin (`binned_max`, the fast reader) or a pyBedGraph object
+        bedgraph = None
+        binned_max = None
         if region is not None:
             bedgraph = load_region_bedgraph(bedgraph_file, region_chrom, self.chrom_dict[region_chrom].size,
                                             min_bedgraph_value)
         else:
-            bedgraph = BedGraph(chrom_size_file, bedgraph_file,
-                                chroms_to_load=chroms_to_load,
-                                ignore_missing_bp=False,
-                                min_value=min_bedgraph_value)
+            # pyBedGraph is needed for a bigWig (same test as pyBedGraph) and to score the peaks of a peak file
+            is_bigwig = os.path.basename(bedgraph_file).split('.')[-1].lower() == 'bigwig'
+            score_peaks = peak_dict is not None and from_peak_file
+            if not is_bigwig and not score_peaks:
+                log.info(f'Reading in {bedgraph_file} ...')
+                # None for a bedgraph that only pyBedGraph reads
+                binned_max = read_binned_max(bedgraph_file, read_chrom_sizes(chrom_size_file), bin_size,
+                                             min_value=min_bedgraph_value, chroms_to_load=chroms_to_load)
+
+            if binned_max is None:
+                bedgraph = BedGraph(chrom_size_file, bedgraph_file,
+                                    chroms_to_load=chroms_to_load,
+                                    ignore_missing_bp=False,
+                                    min_value=min_bedgraph_value)
 
         # Read in chromatin structure data
         is_bedpe = chrom_structure_file.endswith('.bedpe')
@@ -769,25 +787,33 @@ class GenomeBinData:
         for chrom_name, chrom_data in self.chrom_dict.items():
 
             # BINDING AFFINITY
-            if not bedgraph.has_chrom(chrom_name):
-                to_remove.append(chrom_name)
-                continue
-            
-            # Load chrom data once (for peaks and node features)
-            bedgraph.load_chrom_data(chrom_name)
+            if binned_max is not None:
+                # Binned binding affinity of the whole chromosome, already computed by `read_binned_max`
+                if chrom_name not in binned_max:
+                    to_remove.append(chrom_name)
+                    continue
 
-            if chroms_to_load and chrom_name not in chroms_to_load:
-                continue
+                node_weights = binned_max[chrom_name]
+            else:
+                if not bedgraph.has_chrom(chrom_name):
+                    to_remove.append(chrom_name)
+                    continue
 
-            # Compute binned binding affinity as the node features for the whole chromosome
-            start_list = np.arange(0, chrom_data.size, bin_size, dtype=np.int32)
-            end_list = start_list + bin_size
+                # Load chrom data once (for peaks and node features)
+                bedgraph.load_chrom_data(chrom_name)
 
-            # Last bin might be smaller than chrom size
-            np.clip(end_list, 0, chrom_data.size, out=end_list)
+                if chroms_to_load and chrom_name not in chroms_to_load:
+                    continue
 
-            node_weights = bedgraph.stats(start_list=start_list, end_list=end_list, 
-                                           stat="max", chrom_name=chrom_name)
+                # Compute binned binding affinity as the node features for the whole chromosome
+                start_list = np.arange(0, chrom_data.size, bin_size, dtype=np.int32)
+                end_list = start_list + bin_size
+
+                # Last bin might be smaller than chrom size
+                np.clip(end_list, 0, chrom_data.size, out=end_list)
+
+                node_weights = bedgraph.stats(start_list=start_list, end_list=end_list,
+                                               stat="max", chrom_name=chrom_name)
             np.nan_to_num(node_weights, nan=0.0, copy=False)
 
             if ba_mult != 1:
@@ -886,7 +912,8 @@ class GenomeBinData:
                 self.peak_dict[chrom_name] = p
 
             # Free data for chromosome
-            bedgraph.free_chrom_data(chrom_name)
+            if bedgraph is not None:
+                bedgraph.free_chrom_data(chrom_name)
 
             # CHROMATIN STRUCTURE
             chrom_name_hic = check_alt_chrom_name(chrom_name, hic_chromosomes)
@@ -1144,6 +1171,7 @@ class GenomeBinData:
             live_bin_rule: str = 'either',
             min_live_bins: int = 10,
             shapley: bool = False,
+            pool=None,
     ) -> Dict[str, float]:
         """
         Compares this sample (genome bin data) to another sample (genome bin data)
@@ -1173,6 +1201,9 @@ class GenomeBinData:
         Samples loaded for a genomic region hold a single window, so the comparison value is
         the score of that window. Both samples must be loaded for the same region (or both for
         the whole genome)
+
+        `pool` is the pool of `chrom_bin_data.shared_pool`, opened with both samples, that scores
+        the windows of every chromosome. Without it each chromosome starts a pool of `num_cores` workers
         """
         # Windows are compared by index, so both samples must hold the same windows
         if self.region != o_loop_data.region:
@@ -1231,7 +1262,8 @@ class GenomeBinData:
                 report_stationary_dist=report_stationary_dist,
                 live_bin_rule=live_bin_rule,
                 min_live_bins=min_live_bins,
-                shapley=shapley
+                shapley=shapley,
+                pool=pool
             )
             # Window weights normalized to a PMF over the scored windows of this chromosome.
             # nan_average applies the same normalization, so the weighted average below is sum_i pmf_i * score_i

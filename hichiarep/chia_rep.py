@@ -5,12 +5,15 @@ from collections import OrderedDict
 import time
 import csv
 import logging
+import multiprocessing as mp
+from contextlib import nullcontext
 from typing import Dict, List, Tuple, Union
 # import pybedtools
 
 # from .genome_loop_data import GenomeLoopData
 from .genome_bin_data import GenomeBinData, WINDOW_WEIGHTINGS, check_alt_chrom_name, read_chrom_sizes, \
     standardize_chrom_name
+from .chrom_bin_data import shared_pool
 import numpy as np
 
 log = logging.getLogger()
@@ -183,7 +186,9 @@ def compare(
         The subsampling of every window is seeded by the pair, the chromosome and the window,
         so it is reproducible and does not depend on `num_cores`
     num_cores : int
-        Number of pools to use for parallel processing across the windows of a chromosome.
+        Number of worker processes that score the windows. For method 'random_walk' and
+        'diffusion' they are started once for all the comparisons and share the loaded samples
+        (see `chrom_bin_data.shared_pool`).
         Ignored for samples loaded for a genomic_location, which hold a single window
     param_str : str
         Parameter string that is the subfolder name under output_dir
@@ -287,55 +292,60 @@ def compare(
 
 
     comparison_timings = OrderedDict()
-    for comparison in to_compare_list:
-        comparison_start_time = time.time()
 
-        sample1_name, sample2_name = comparison
-        sample1 = sample_dict[sample1_name]
-        sample2 = sample_dict[sample2_name]
-        comparison_name = f'{sample1_name}_{sample2_name}'
-        log.info(f'Compare {comparison_name}')
+    # One pool of workers for every comparison (None if num_cores is 1). The other methods start their own
+    pool_cores = num_cores if method in ('random_walk', 'diffusion') else 1
+    with shared_pool(sample_dict.values(), pool_cores) as pool:
+        for comparison in to_compare_list:
+            comparison_start_time = time.time()
 
-        if sample1.species_name != sample2.species_name:
-            log.error('Tried to compare two different species. Skipping')
+            sample1_name, sample2_name = comparison
+            sample1 = sample_dict[sample1_name]
+            sample2 = sample_dict[sample2_name]
+            comparison_name = f'{sample1_name}_{sample2_name}'
+            log.info(f'Compare {comparison_name}')
 
-        value_dict = sample1.compare(sample2,
-                                     alpha=alpha, 
-                                     method=method, 
-                                     mu=mu,
-                                     compare_method=compare_method,
-                                     cross=cross,
-                                     output_dir=output_dir,
-                                     do_output_graph=do_output_graph,
-                                     cost=cost,
-                                     gvmax=gvmax,
-                                     scale_cost=scale_cost,
-                                     mass=mass,
-                                     feat=feat,
-                                     weight=weight,
-                                     ssp=ssp,
-                                     num_cores=num_cores,
-                                     param_str=param_str,
-                                     report_stationary_dist=report_stationary_dist,
-                                     live_bin_rule=live_bin_rule,
-                                     min_live_bins=min_live_bins,
-                                     shapley=shapley)
+            if sample1.species_name != sample2.species_name:
+                log.error('Tried to compare two different species. Skipping')
 
-        # Save values in OrderedDict
-        for weighting, scores in scores_weighted.items():
-            dist_weighted = value_dict[f'dist_{weighting}_weighted']
-            scores[sample1_name][sample2_name] = dist_weighted
-            scores[sample2_name][sample1_name] = dist_weighted
+            value_dict = sample1.compare(sample2,
+                                         alpha=alpha, 
+                                         method=method, 
+                                         mu=mu,
+                                         compare_method=compare_method,
+                                         cross=cross,
+                                         output_dir=output_dir,
+                                         do_output_graph=do_output_graph,
+                                         cost=cost,
+                                         gvmax=gvmax,
+                                         scale_cost=scale_cost,
+                                         mass=mass,
+                                         feat=feat,
+                                         weight=weight,
+                                         ssp=ssp,
+                                         num_cores=num_cores,
+                                         param_str=param_str,
+                                         report_stationary_dist=report_stationary_dist,
+                                         live_bin_rule=live_bin_rule,
+                                         min_live_bins=min_live_bins,
+                                         shapley=shapley,
+                                         pool=pool)
 
-        dist_unweighted = value_dict['dist_unweighted']
+            # Save values in OrderedDict
+            for weighting, scores in scores_weighted.items():
+                dist_weighted = value_dict[f'dist_{weighting}_weighted']
+                scores[sample1_name][sample2_name] = dist_weighted
+                scores[sample2_name][sample1_name] = dist_weighted
 
-        scores_unweighted[sample1_name][sample2_name] = dist_unweighted
-        scores_unweighted[sample2_name][sample1_name] = dist_unweighted
+            dist_unweighted = value_dict['dist_unweighted']
 
-        weighted_str = ', '.join(f'{w}: {value_dict[f"dist_{w}_weighted"]:.3g}' for w in WINDOW_WEIGHTINGS)
-        log.info(f'{comparison_name} {method}: {dist_unweighted:.3g} (weighted {weighted_str})')
+            scores_unweighted[sample1_name][sample2_name] = dist_unweighted
+            scores_unweighted[sample2_name][sample1_name] = dist_unweighted
 
-        comparison_timings[comparison_name] = time.time() - comparison_start_time
+            weighted_str = ', '.join(f'{w}: {value_dict[f"dist_{w}_weighted"]:.3g}' for w in WINDOW_WEIGHTINGS)
+            log.info(f'{comparison_name} {method}: {dist_unweighted:.3g} (weighted {weighted_str})')
+
+            comparison_timings[comparison_name] = time.time() - comparison_start_time
 
     with open(f'{output_dir}/timings/comparison.{param_str}.txt',
               'w') as out_file:
@@ -507,6 +517,52 @@ def parse_genomic_location(
     log.error(f'Invalid genomic_location "{genomic_location}": {error}')
     raise ValueError(f'Invalid genomic_location "{genomic_location}": {error}')
 
+def _load_sample(args):
+    """
+    Loads one sample of `read_data`, in this process or in a worker process
+
+    Parameters
+    ----------
+    args : tuple
+        (sample_files, chrom_size_file, num_peaks, shuffle_message, genome_kwargs) where
+        sample_files is the line of the sample in the input data file (name, bedgraph,
+        chromatin structure and optionally peak file) and genome_kwargs holds the remaining
+        keyword arguments of GenomeBinData
+
+    Returns
+    -------
+    (GenomeBinData, float)
+        The sample and the time taken to load it
+    """
+    sample_files, chrom_size_file, num_peaks, shuffle_message, genome_kwargs = args
+    sample_start_time = time.time()
+
+    sample_name = sample_files[0]
+    bedgraph_file = sample_files[1] # binding affinity
+    chrom_structure_file = sample_files[2] # Hi-C or bedpe
+    peak_file = sample_files[3] if len(sample_files) == 4 else None
+
+    log.info(f'Loading {sample_name} ...')
+
+    peak_dict = None
+    from_peak_file = True
+    if peak_file:
+        peak_dict = read_peak_file(peak_file)
+    elif num_peaks is not None:
+        # peak_dict = generate_peak_file(bin_size, chrom_size_file)
+        peak_dict = construct_empty_peak_dict(chrom_size_file)
+        from_peak_file = False
+
+    if shuffle_message:
+        log.info(shuffle_message)
+
+    gld = GenomeBinData(chrom_size_file, bedgraph_file, chrom_structure_file,
+                        peak_dict=peak_dict, from_peak_file=from_peak_file,
+                        num_peaks=num_peaks, **genome_kwargs)
+
+    return gld, time.time() - sample_start_time
+
+
 def read_data(
     input_data_file: str,
     chrom_size_file: str,
@@ -527,7 +583,8 @@ def read_data(
     fixed_seed: bool = False,
     genomic_location: str = 'all',
     gamma: float = None,
-    shapley: bool = False
+    shapley: bool = False,
+    num_cores: int = 1
 ) -> Dict[str, GenomeBinData]:
     """
     Reads all samples that are found in loop_data_dir.
@@ -589,6 +646,10 @@ def read_data(
         Whether to also build the structure only and binding only graphs of every window
         that compare(..., shapley=True) needs for the Shapley attribution. Roughly doubles
         the memory taken by the adjacency matrices. Not implemented with peak filtering
+    num_cores : int
+        Number of samples to load at the same time, each in its own process (default 1:
+        one after the other in this process). The loaded samples do not depend on it.
+        Each process holds one sample in memory until it is passed back
 
     Returns
     -------
@@ -669,14 +730,10 @@ def read_data(
         to_shuffle = False
 
 
-    sample_timings = OrderedDict() 
+    # Arguments of `_load_sample` for every sample whose files exist
+    load_args = []
     for sample_files in input_sample_files:
-        sample_start_time = time.time()
-
         sample_name = sample_files[0]
-        bedgraph_file = sample_files[1] # binding affinity
-        chrom_structure_file = sample_files[2] # Hi-C or bedpe
-        peak_file = sample_files[3] if num_files == 4 else None
 
         # Check for file validity
         invalid_file = False
@@ -688,32 +745,30 @@ def read_data(
         if invalid_file:
             continue
 
-        log.info(f'Loading {sample_name} ...')
+        shuffle_message = f'Shuffling \'{ablation}\' of {sample_name} ...' if to_shuffle else None
 
-        peak_dict = None 
-        from_peak_file = True
-        if peak_file:
-            peak_dict = read_peak_file(peak_file)
-        elif num_peaks is not None:
-            # peak_dict = generate_peak_file(bin_size, chrom_size_file)
-            peak_dict = construct_empty_peak_dict(chrom_size_file)
-            from_peak_file = False
+        genome_kwargs = dict(window_size=window_size, window_stride=window_stride, normalization=normalization,
+                             base_chrom=base_chrom,
+                             chroms_to_load=chroms_to_load, bin_size=bin_size,
+                             min_hic_value=min_hic_value, min_bedgraph_value=min_bedgraph_value,
+                             rng_seed=rng_seed_dict[sample_name], ba_mult=ba_mult, output_dir=output_dir, coverage_weighting=coverage_weighting,
+                             ablation=ablation, ablation_hic_10x_rep2=ablation_hic_10x_rep2, to_shuffle=to_shuffle, gamma=gamma,
+                             shapley=shapley, region=region)
 
-        if to_shuffle:
-            log.info(f'Shuffling \'{ablation}\' of {sample_name} ...')
-        
-        gld = GenomeBinData(chrom_size_file, bedgraph_file, chrom_structure_file,
-                            window_size, window_stride, normalization,
-                            peak_dict=peak_dict, from_peak_file=from_peak_file,
-                            base_chrom=base_chrom, num_peaks=num_peaks,
-                            chroms_to_load=chroms_to_load, bin_size=bin_size,
-                            min_hic_value=min_hic_value, min_bedgraph_value=min_bedgraph_value,
-                            rng_seed=rng_seed_dict[sample_name], ba_mult=ba_mult, output_dir=output_dir, coverage_weighting=coverage_weighting, 
-                            ablation=ablation, ablation_hic_10x_rep2=ablation_hic_10x_rep2, to_shuffle=to_shuffle, gamma=gamma,
-                            shapley=shapley, region=region)
+        load_args.append((sample_files[:num_files], chrom_size_file, num_peaks, shuffle_message, genome_kwargs))
 
-        sample_data_dict[sample_name] = gld
-        sample_timings[sample_name] = time.time() - sample_start_time
+    # Samples are independent of each other, so up to `num_cores` are loaded at the same time, each in a
+    # process of its own that ends when its sample has been passed back
+    num_workers = min(num_cores, len(load_args))
+    sample_timings = OrderedDict()
+    with (mp.Pool(num_workers, maxtasksperchild=1) if num_workers > 1 else nullcontext()) as pool:
+        loaded_samples = pool.imap(_load_sample, load_args) if pool else map(_load_sample, load_args)
+
+        # In the order of the input data file
+        for args, (gld, time_taken) in zip(load_args, loaded_samples):
+            sample_name = args[0][0]
+            sample_data_dict[sample_name] = gld
+            sample_timings[sample_name] = time_taken
 
     with open(f'{output_dir}/timings/read_data.txt', 'w') as out_file:
         out_file.write(f'sample_name\ttime_taken\n')

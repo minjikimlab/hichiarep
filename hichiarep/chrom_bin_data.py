@@ -1,5 +1,6 @@
 import sys
 import zlib
+from contextlib import contextmanager
 from math import ceil
 import numpy as np
 import scipy.stats as sp
@@ -7,7 +8,6 @@ from scipy.spatial.distance import jensenshannon
 from scipy.sparse.linalg import expm_multiply
 from scipy.sparse import diags, eye
 from scipy.stats import spearmanr
-from scipy.signal import convolve
 from scipy.sparse.csgraph import connected_components
 import time
 import logging
@@ -50,12 +50,15 @@ def _limit_blas_threads_in_worker():
         _worker_thread_limit = threadpool_limits(limits=1)
 
 
-def _make_pool(num_cores):
+def _make_pool(num_cores, context=mp):
     """
     A multiprocessing pool of `num_cores` workers, each with single-threaded BLAS
 
     Warns once if `threadpoolctl` is missing, in which case the caller should set
     OPENBLAS_NUM_THREADS=1 (and OMP_NUM_THREADS=1) in the environment instead.
+
+    `context` is the multiprocessing context that starts the workers (default: the
+    start method of the platform)
     """
     global _warned_no_threadpoolctl
     if threadpool_limits is None and not _warned_no_threadpoolctl:
@@ -63,7 +66,48 @@ def _make_pool(num_cores):
                     'the worker pool. Set OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 before '
                     'running to avoid thread oversubscription')
         _warned_no_threadpoolctl = True
-    return mp.Pool(processes=num_cores, initializer=_limit_blas_threads_in_worker)
+    return context.Pool(processes=num_cores, initializer=_limit_blas_threads_in_worker)
+
+
+# Chromosomes of the samples of `shared_pool` (key: id of the ChromBinData), which its
+# workers inherit when they are forked
+_shared_chroms = None
+
+
+@contextmanager
+def shared_pool(samples, num_cores):
+    """
+    One pool of `num_cores` workers for all the window comparisons between `samples`
+
+    The workers are forked here, after the samples are loaded, so they hold every window in
+    the memory they inherit from this process (copy-on-write, nothing is copied). A task is
+    then the index of a window instead of its pickled matrices, and the pool is not started
+    again for every chromosome of every pair. Pass the pool to `ChromBinData.gsp_batch`
+
+    Parameters
+    ----------
+    samples : iterable of GenomeBinData
+        Samples that are going to be compared. They must not be modified while the pool is open
+    num_cores : int
+        Number of workers
+
+    Yields
+    ------
+    multiprocessing.pool.Pool or None
+        None if `num_cores` is 1 or if the workers cannot be forked (Windows, and macOS where
+        forking is unsafe). `gsp_batch` then starts a pool per chromosome and pickles its windows
+    """
+    global _shared_chroms
+    if num_cores <= 1 or sys.platform == 'darwin' or 'fork' not in mp.get_all_start_methods():
+        yield None
+        return
+
+    _shared_chroms = {id(chrom): chrom for sample in samples for chrom in sample.chrom_dict.values()}
+    try:
+        with _make_pool(num_cores, context=mp.get_context('fork')) as pool:
+            yield pool
+    finally:
+        _shared_chroms = None
 
 PEAK_MAX_VALUE_INDEX = 3
 MAX_USHRT = 65535
@@ -322,8 +366,44 @@ def _fgw_distance_worker(args):
     )
 
 def apply_mean_filter(A, ks=3):
-    """ Helper function for GSP methods """
-    return convolve(A, np.ones((ks, ks)) / (ks * ks), mode='same')
+    """
+    Helper function for GSP methods
+
+    Mean of the ks x ks neighborhood of every entry of A, with zeros beyond the border:
+    the convolution of A with a ks x ks box of 1 / ks^2 (`mode='same'`)
+
+    The box is separable, so the ks neighbors are summed along each row and then along each
+    column. Only additions are involved: an entry whose neighborhood is all zero is exactly
+    zero, and a non-negative A stays non-negative
+
+    Parameters
+    ----------
+    A : np.ndarray
+        Dense matrix
+    ks : int
+        Size of the box
+
+    Returns
+    -------
+    np.ndarray
+        float64 array of the shape of A
+    """
+    num_rows, num_cols = A.shape
+
+    # A surrounded by the zeros that its neighborhoods reach
+    padded = np.zeros((num_rows + ks - 1, num_cols + ks - 1))
+    padded[ks // 2:ks // 2 + num_rows, ks // 2:ks // 2 + num_cols] = A
+
+    row_sums = padded[:, :num_cols].copy()
+    for k in range(1, ks):
+        row_sums += padded[:, k:k + num_cols]
+
+    out = row_sums[:num_rows].copy()
+    for k in range(1, ks):
+        out += row_sums[k:k + num_rows]
+
+    out /= ks * ks
+    return out
 
 def pmf(x):
     """ Helper function for GSP methods """
@@ -331,13 +411,48 @@ def pmf(x):
     x /= x.sum()
     return x
 
+def transition_matrix(A, tol=1):
+    """
+    Helper function for GSP methods
+
+    Builds the (column-stochastic) transition matrix P = A D^-1 from A.
+    A node whose degree is <= `tol` is isolated: its column of P is replaced by the unit
+    vector, so it keeps whatever mass it holds (an absorbing node)
+
+    Parameters
+    ----------
+    A : np.ndarray
+        Dense adjacency matrix
+    tol : float
+        Degree below which a node is considered isolated
+
+    Returns
+    -------
+    P : np.ndarray
+    """
+    deg = np.asarray(A.sum(axis=0)).ravel()
+    deg_inv = np.zeros_like(deg, dtype=float) # Changed from A.dtype to float
+    nonzero = deg > tol
+    deg_inv[nonzero] = 1.0 / deg[nonzero]
+    P = A * deg_inv[None, :]
+
+    # New: make the transition matrix disconnected if node is isolated
+    isolated_nodes = ~nonzero
+    P[:, isolated_nodes] = 0 # Only zero out the corresponding conditional PMF
+    # Use np.diag_indices or explicit indexing for diagonal
+    isolated_indices = np.where(isolated_nodes)[0]
+    P[isolated_indices, isolated_indices] = 1.0
+
+    return P
+
+
 def random_walk(A, p, tol=1):
     """
     Helper function for GSP methods
 
-    Builds the (column-stochastic) transition matrix P = A D^-1 from A and returns P^p.
-    A node whose degree is <= `tol` is isolated: its column of P is replaced by the unit
-    vector, so it keeps whatever mass it holds (an absorbing node)
+    Returns P^p, the dense kernel of p steps of the random walk on A (see `transition_matrix`).
+    The comparison itself does not form the kernel, it walks each signal step by step
+    (see `walk_signal`)
 
     Parameters
     ----------
@@ -353,20 +468,36 @@ def random_walk(A, p, tol=1):
     K : np.ndarray
         P^p
     """
-    deg = np.asarray(A.sum(axis=0)).ravel()
-    deg_inv = np.zeros_like(deg, dtype=float) # Changed from A.dtype to float
-    nonzero = deg > tol
-    deg_inv[nonzero] = 1.0 / deg[nonzero]
-    P = A * deg_inv[None, :]
+    return np.linalg.matrix_power(transition_matrix(A, tol), p)
 
-    # New: make the transition matrix disconnected if node is isolated
-    isolated_nodes = ~nonzero
-    P[:, isolated_nodes] = 0 # Only zero out the corresponding conditional PMF
-    # Use np.diag_indices or explicit indexing for diagonal
-    isolated_indices = np.where(isolated_nodes)[0]
-    P[isolated_indices, isolated_indices] = 1.0
 
-    return np.linalg.matrix_power(P, p)
+def walk_signal(P, x, p):
+    """
+    Helper function for GSP methods
+
+    Walks the signal x for p steps of the random walk with transition matrix P: returns P^p x
+
+    Computed as p matrix-vector products, which takes O(p N^2) for N nodes, instead of forming
+    the kernel P^p first (`random_walk`), which takes O(N^3 log p). The two are the same up to
+    the rounding of the last digits
+
+    Parameters
+    ----------
+    P : np.ndarray
+        Transition matrix (see `transition_matrix`)
+    x : np.ndarray
+        Signal to walk. Not modified
+    p : int
+        Number of steps
+
+    Returns
+    -------
+    np.ndarray
+    """
+    x = x.copy()
+    for _ in range(p):
+        x = P @ x
+    return x
 
 
 def stationary_distribution(A, b, tol=1):
@@ -702,17 +833,13 @@ def _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp, repo
     x2 = pmf(x2)
 
     p = int(p)
-    
-    if p == 0:
-        K1 = np.eye(A1.shape[0], dtype=A1.dtype)
-        K2 = np.eye(A2.shape[0], dtype=A2.dtype)
-    else:
-        K1 = random_walk(A1, p)
-        K2 = random_walk(A2, p)
 
-    # Forward pass i.e. K @ x
-    x11 = K1 @ x1
-    x22 = K2 @ x2
+    P1 = transition_matrix(A1)
+    P2 = transition_matrix(A2)
+
+    # Forward pass i.e. P^p @ x
+    x11 = walk_signal(P1, x1, p)
+    x22 = walk_signal(P2, x2, p)
 
     # Numerical instability may not guarantee output is PMF
     x11 = pmf(x11)
@@ -729,8 +856,8 @@ def _random_walk_score(A1, x1, A2, x2, keep, p, compare_method, cross, ssp, repo
 
     if cross:
         # cross terms
-        x12 = K2 @ x1
-        x21 = K1 @ x2
+        x12 = walk_signal(P2, x1, p)
+        x21 = walk_signal(P1, x2, p)
 
         x12 = pmf(x12)
         x21 = pmf(x21)
@@ -1021,6 +1148,44 @@ def _emd_worker(args):
 
 
     
+
+def gsp_task(chrom, o_chrom, i, kernel_type, mu, compare_method, cross, ssp, pair_seed,
+             report_stationary_dist, live_bin_rule, min_live_bins, shapley):
+    """
+    Arguments of `_random_walk_gsp_worker` (or `_diffusion_gsp_worker`) for window i of the
+    chromosomes `chrom` and `o_chrom` (ChromBinData). See `ChromBinData.gsp_batch`
+    """
+    task = (chrom.adjacency_matrices[i], chrom.node_weights[i].copy(),
+            o_chrom.adjacency_matrices[i], o_chrom.node_weights[i].copy(),
+            mu, compare_method, cross, ssp, (pair_seed, i))
+
+    if kernel_type == "diffusion":
+        # The diffusion worker takes the task without the reporting flag, the live bin and the Shapley arguments
+        return task
+
+    # Structure only and binding only graphs of both samples, for the Shapley attribution
+    shapley_graphs = None
+    if shapley:
+        shapley_graphs = (chrom.adjacency_matrices_S[i], o_chrom.adjacency_matrices_S[i],
+                          chrom.adjacency_matrices_B[i], o_chrom.adjacency_matrices_B[i])
+
+    return task + (report_stationary_dist, live_bin_rule, min_live_bins, shapley_graphs)
+
+
+def _shared_gsp_worker(args):
+    """
+    Worker of `shared_pool`: scores window i of two chromosomes that the worker inherited
+
+    args is (key of chrom, key of o_chrom, i, kernel_type, ...) with the keys of `_shared_chroms`
+    and the remaining arguments of `gsp_task`
+    """
+    key, o_key, i, kernel_type = args[:4]
+    task = gsp_task(_shared_chroms[key], _shared_chroms[o_key], *args[2:])
+
+    if kernel_type == "diffusion":
+        return _diffusion_gsp_worker(task)
+    return _random_walk_gsp_worker(task)
+
 
 class ChromBinData:
     """
@@ -1404,7 +1569,8 @@ class ChromBinData:
     
 
     def gsp_batch(self, o_chrom, kernel_type, mu, compare_method, cross, ssp, num_cores=1,
-                  report_stationary_dist=False, live_bin_rule='either', min_live_bins=10, shapley=False):
+                  report_stationary_dist=False, live_bin_rule='either', min_live_bins=10, shapley=False,
+                  pool=None):
         """
         Computes the GSP distances on batches of graphs.
         Uses sparse matrices directly for efficiency with expm_multiply.
@@ -1446,6 +1612,9 @@ class ChromBinData:
             Whether to also score the structure only and binding only variants of every
             window pair (`adjacency_matrices_S`, `adjacency_matrices_B`) for the Shapley
             attribution. Only applies to kernel_type == "random_walk"
+        pool : multiprocessing.pool.Pool, optional
+            Pool of `shared_pool`, opened with the samples of both chromosomes. Its workers
+            score the windows instead of a pool started here, and `num_cores` is ignored
 
         Returns
         -------
@@ -1483,45 +1652,38 @@ class ChromBinData:
         # skip_window = node_sparse_1 | node_sparse_2
 
         # Structure only and binding only graphs of both samples, for the Shapley attribution
-        if shapley:
-            if self.adjacency_matrices_S is None or o_chrom.adjacency_matrices_S is None:
-                log.error('The Shapley attribution needs the samples to be loaded with shapley=True')
-                raise ValueError('The Shapley attribution needs the samples to be loaded with shapley=True')
-            shapley_graphs = [(self.adjacency_matrices_S[i], o_chrom.adjacency_matrices_S[i],
-                               self.adjacency_matrices_B[i], o_chrom.adjacency_matrices_B[i]) for i in range(M)]
+        if shapley and (self.adjacency_matrices_S is None or o_chrom.adjacency_matrices_S is None):
+            log.error('The Shapley attribution needs the samples to be loaded with shapley=True')
+            raise ValueError('The Shapley attribution needs the samples to be loaded with shapley=True')
+
+        if kernel_type == "diffusion":
+            worker = _diffusion_gsp_worker
+        elif kernel_type == "random_walk":
+            worker = _random_walk_gsp_worker
         else:
-            shapley_graphs = [None] * M
+            raise ValueError(f'Unknown kernel type: {kernel_type}')
 
         # Subsampling seed of every window (ssp), fixed by the pair, the chromosome and the window so the
         # draws neither depend on the pool worker that scores the window nor repeat across workers
         pair_seed = zlib.crc32(f'{self.sample_name}\t{o_chrom.sample_name}\t{self.name}'.encode())
 
-        tasks = [
-            (adj_list1[i], weights1[i].copy(), adj_list2[i], weights2[i].copy(), mu, compare_method, cross, ssp,
-             (pair_seed, i), report_stationary_dist, live_bin_rule, min_live_bins, shapley_graphs[i])
-            for i in range(M)
-        ]
+        # Arguments of `gsp_task` shared by every window
+        task_args = (kernel_type, mu, compare_method, cross, ssp, pair_seed,
+                     report_stationary_dist, live_bin_rule, min_live_bins, shapley)
 
-        if kernel_type == "diffusion":
-            # The diffusion worker takes the task tuple without the reporting flag, the live bin and the Shapley arguments
-            tasks = [t[:-4] for t in tasks]
-        elif kernel_type != "random_walk":
-            raise ValueError(f'Unknown kernel type: {kernel_type}')
+        if pool is not None:
+            # The workers of `shared_pool` already hold both chromosomes, so a task only names the window
+            results = pool.map(_shared_gsp_worker, [(id(self), id(o_chrom), i) + task_args for i in range(M)])
+        else:
+            tasks = [gsp_task(self, o_chrom, i, *task_args) for i in range(M)]
+            if num_cores > 1:
+                with _make_pool(num_cores) as chrom_pool:
+                    results = chrom_pool.map(worker, tasks)
+            else:
+                results = [worker(t) for t in tasks]
 
         # Only the random walk worker reports the distance to the stationary distribution
         stationary_dist = np.full((M, 2), np.nan)
-
-        if num_cores > 1:
-            with _make_pool(num_cores) as pool:
-                if kernel_type == "diffusion":
-                    distances = np.array(pool.map(_diffusion_gsp_worker, tasks))
-                else:
-                    results = pool.map(_random_walk_gsp_worker, tasks)
-        else:
-            if kernel_type == "diffusion":
-                distances = np.array([_diffusion_gsp_worker(t) for t in tasks])
-            else:
-                results = [_random_walk_gsp_worker(t) for t in tasks]
 
         window_weights = np.ones(M)
         shapley_scores = np.full((M, 2), np.nan)
@@ -1533,6 +1695,8 @@ class ChromBinData:
             window_weights = np.array([r[2] for r in results], dtype=float) / N
             # W_S, W_B (nan unless `shapley`)
             shapley_scores = np.array([r[3:5] for r in results], dtype=float).reshape(M, 2)
+        else:
+            distances = np.array(results)
 
         return distances, window_weights, stationary_dist, shapley_scores
     
@@ -1635,7 +1799,8 @@ class ChromBinData:
         report_stationary_dist: bool = False,
         live_bin_rule: str = 'either',
         min_live_bins: int = 10,
-        shapley: bool = False
+        shapley: bool = False,
+        pool=None
     ):
         """
         Compares this chromosome with another chromosome using the specified method
@@ -1674,6 +1839,9 @@ class ChromBinData:
             as .npys for debugging purposes
         num_cores : int
             Number of pools to use for parallel processing across the windows of a chromosome
+        pool : multiprocessing.pool.Pool, optional
+            Pool of `shared_pool` to score the windows with instead of a pool started for this
+            chromosome (only used by method 'random_walk' and 'diffusion', see `gsp_batch`)
         param_str : str
             Parameter string that is the subfolder name under output_dir
         ssp : float
@@ -1759,7 +1927,7 @@ class ChromBinData:
                                                        compare_method=compare_method, cross=cross, ssp=ssp,
                                                        num_cores=num_cores, report_stationary_dist=report_stationary_dist,
                                                        live_bin_rule=live_bin_rule, min_live_bins=min_live_bins,
-                                                       shapley=shapley)
+                                                       shapley=shapley, pool=pool)
 
             output_graph(self.adjacency_matrices, self.node_weights,
                          parent_dir, self.name, self.sample_name, do_output_graph, sparse=True)

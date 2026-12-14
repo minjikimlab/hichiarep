@@ -98,7 +98,7 @@ def main(input_data_file, chrom_size_file, compare_list_file, window_size, bin_s
                                           bin_size=bin_size, output_dir=output_dir, num_peaks=num_peaks, base_chrom='chr1',
                                           min_hic_value=min_hic_value, min_bedgraph_value=min_bedgraph_value, ba_mult=ba_mult, coverage_weighting=COVERAGE_WEIGHTING,
                                           ablation=ablation, fixed_seed=fixed_seed, gamma=GAMMA, shapley=shapley,
-                                          genomic_location=genomic_location)
+                                          genomic_location=genomic_location, num_cores=num_cores)
 
     hichiarep.preprocess(sample_data_dict, both_peak_support=False,
                         output_dir=output_dir, diagnostic_plots=diagnostic_plots)

@@ -8,6 +8,7 @@ dependencies:
   - scipy>=1.15,<1.16
   - threadpoolctl # Pins BLAS to one thread inside the worker pool
   - matplotlib>=3.10,<3.11
+  - pandas>=2.2,<3 # C parser that reads the bedgraph files
   - click
   - pybedgraph>=0.5
   - pybigwig>=0.3.16

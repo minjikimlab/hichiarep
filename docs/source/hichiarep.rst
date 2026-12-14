@@ -15,6 +15,13 @@ hichiarep.genome\_bin\_data module
    :members:
    :undoc-members:
 
+hichiarep.binned\_bedgraph module
+----------------------------------
+
+.. automodule:: hichiarep.binned_bedgraph
+   :members:
+   :undoc-members:
+
 hichiarep.util module
 --------------------------------
 
