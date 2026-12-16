@@ -244,14 +244,14 @@ The two main outputs are
 2. Window scores (.txt)
 
 > ### Example
-> `example/example_output/5000000.10000.NONE.random_walk.5.0.spearman.False.1.None.mult.None.None.live-either.minlive-10/scores/unweighted_scores.csv`
+> `example/example_output/5000000.10000.NONE.random_walk.5.0.spearman.1.None.None.False.max.all/scores/unweighted_scores.csv`
 > 
 > | Sample Name | GM12878_ctcf_chiapet_chr22_rep1 | GM12878_rnapii_chiapet_chr22_rep1 |
 > |-------------|----------------------------------|-----------------------------------|
-> | GM12878_ctcf_chiapet_chr22_rep1 | 0 | 0.4116991970655355 |
-> | GM12878_rnapii_chiapet_chr22_rep1 | 0.4116991970655355 | 0 |
+> | GM12878_ctcf_chiapet_chr22_rep1 | 0 | 0.4116891428360541 |
+> | GM12878_rnapii_chiapet_chr22_rep1 | 0.4116891428360541 | 0 |
 > 
-> `example/example_output/5000000.10000.NONE.random_walk.5.0.spearman.False.1.None.mult.None.None.live-either.minlive-10/scores/windows/GM12878_ctcf_chiapet_chr22_rep1_loops_ENCFF780PGS_GM12878_rnapii_chiapet_chr22_rep1_loops_ENCFF040KUS_chr22.txt`
+> `example/example_output/5000000.10000.NONE.random_walk.5.0.spearman.1.None.None.False.max.all/scores/windows/GM12878_ctcf_chiapet_chr22_rep1_loops_ENCFF780PGS_GM12878_rnapii_chiapet_chr22_rep1_loops_ENCFF040KUS_chr22.txt`
 > 
 > ```
 > chrom_name	window_start	window_end	random_walk_score	beta	beta_pmf
@@ -261,12 +261,12 @@ The two main outputs are
 > chr22	7500000	12500000	0.0	0.0	0.0
 > chr22	10000000	15000000	0.0	0.0	0.0
 > chr22	12500000	17500000	0.42784323705824023	0.066	0.009184525466184246
-> chr22	15000000	20000000	0.4892498292849478	0.27	0.03757305872529919
-> chr22	17500000	22500000	0.39108467593088747	0.432	0.0601168939604787
-> chr22	20000000	25000000	0.38213041314086615	0.49	0.06818814361258001
-> chr22	22500000	27500000	0.4577776047041415	0.462	0.06429167826328973
-> chr22	25000000	30000000	0.4340993918777546	0.522	0.07264124686891177
-> chr22	27500000	32500000	0.5082767020329111	0.708	0.09852490954634009
+> chr22	15000000	20000000	0.48928272676647017	0.27	0.03757305872529919
+> chr22	17500000	22500000	0.39108776928989014	0.432	0.0601168939604787
+> chr22	20000000	25000000	0.3820697770156333	0.49	0.06818814361258001
+> chr22	22500000	27500000	0.45779670013940016	0.462	0.06429167826328973
+> chr22	25000000	30000000	0.4340924514860607	0.522	0.07264124686891177
+> chr22	27500000	32500000	0.5082761953961585	0.708	0.09852490954634009
 > ...
 > ```
 > 
