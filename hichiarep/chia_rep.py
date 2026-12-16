@@ -11,7 +11,7 @@ from typing import Dict, List, Tuple, Union
 # import pybedtools
 
 # from .genome_loop_data import GenomeLoopData
-from .genome_bin_data import GenomeBinData, WINDOW_WEIGHTINGS, check_alt_chrom_name, read_chrom_sizes, \
+from .genome_bin_data import GenomeBinData, WINDOW_WEIGHTINGS, VECTOR_STATS, check_alt_chrom_name, read_chrom_sizes, \
     standardize_chrom_name
 from .chrom_bin_data import shared_pool
 import numpy as np
@@ -584,7 +584,8 @@ def read_data(
     genomic_location: str = 'all',
     gamma: float = None,
     shapley: bool = False,
-    num_cores: int = 1
+    num_cores: int = 1,
+    vector_stat: str = 'max'
 ) -> Dict[str, GenomeBinData]:
     """
     Reads all samples that are found in loop_data_dir.
@@ -650,6 +651,9 @@ def read_data(
         Number of samples to load at the same time, each in its own process (default 1:
         one after the other in this process). The loaded samples do not depend on it.
         Each process holds one sample in memory until it is passed back
+    vector_stat : str
+        Statistic that bins the binding affinity: the 'max' (default) or the 'mean' bedgraph
+        value over the bp of each bin
 
     Returns
     -------
@@ -666,6 +670,10 @@ def read_data(
     if not os.path.isfile(input_data_file):
         log.error(f"Data file: {input_data_file} is not a valid file")
         return sample_data_dict
+
+    if vector_stat not in VECTOR_STATS:
+        log.error(f'Invalid vector_stat "{vector_stat}": must be one of {VECTOR_STATS}')
+        raise ValueError(f'Invalid vector_stat "{vector_stat}": must be one of {VECTOR_STATS}')
 
     # Single window instead of the sliding windows of the genome
     region = parse_genomic_location(genomic_location, chrom_size_file, bin_size)
@@ -753,7 +761,7 @@ def read_data(
                              min_hic_value=min_hic_value, min_bedgraph_value=min_bedgraph_value,
                              rng_seed=rng_seed_dict[sample_name], ba_mult=ba_mult, output_dir=output_dir, coverage_weighting=coverage_weighting,
                              ablation=ablation, ablation_hic_10x_rep2=ablation_hic_10x_rep2, to_shuffle=to_shuffle, gamma=gamma,
-                             shapley=shapley, region=region)
+                             shapley=shapley, region=region, vector_stat=vector_stat)
 
         load_args.append((sample_files[:num_files], chrom_size_file, num_peaks, shuffle_message, genome_kwargs))
 

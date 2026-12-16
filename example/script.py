@@ -68,10 +68,11 @@ REPORT_STATIONARY_DIST = False  # whether to report the distance of each random 
 @click.option('--fixed-seed', default=False, type=bool)
 @click.option('--shapley', default=False, type=bool)
 @click.option('--genomic-location', default='all', type=str)
+@click.option('--vector-stat', default='max', type=click.Choice(hichiarep.genome_bin_data.VECTOR_STATS))
 def main(input_data_file, chrom_size_file, compare_list_file, window_size, bin_size, chroms_to_load,
          min_hic_value, min_bedgraph_value, do_output_graph, output_dir, window_stride, num_peaks,
          normalization, method, mu, compare_method, ba_mult, ssp, num_cores, diagnostic_plots,
-         ablation, fixed_seed, shapley, genomic_location):
+         ablation, fixed_seed, shapley, genomic_location, vector_stat):
 
     # Make the log file path within the output directory
     os.makedirs(output_dir, exist_ok=True)
@@ -85,20 +86,24 @@ def main(input_data_file, chrom_size_file, compare_list_file, window_size, bin_s
     if 'all' in chroms_to_load or len(chroms_to_load) == 0:
         chroms_to_load = None
 
-    param_str = f'{window_size}.{bin_size}.{normalization}.{method}.{mu}.{compare_method}.{CROSS}.{ba_mult}.{ssp}.{COVERAGE_WEIGHTING}.{ablation}.{GAMMA}'
-    param_str += f'.live-{LIVE_BIN_RULE}.minlive-{MIN_LIVE_BINS}'
+    # Names the folder of the results by the options that change them (not the fixed settings above)
+    param_str = f'{window_size}.{bin_size}.{normalization}.{method}.{mu}.{compare_method}.{ba_mult}.{ssp}.{ablation}'
+    param_str += f'.{shapley}.{vector_stat}'
 
     if genomic_location != 'all':
         # Keep the outputs of each region apart, named by the window that is compared
         chrom, start, end = hichiarep.parse_genomic_location(genomic_location, chrom_size_file, bin_size)
         param_str += f'.{chrom}_{start}-{end}'
+    else:
+        param_str += '.all'
 
     sample_data_dict = hichiarep.read_data(input_data_file, chrom_size_file, chroms_to_load,
                                           window_size=window_size, window_stride=window_stride, normalization=normalization,
                                           bin_size=bin_size, output_dir=output_dir, num_peaks=num_peaks, base_chrom='chr1',
                                           min_hic_value=min_hic_value, min_bedgraph_value=min_bedgraph_value, ba_mult=ba_mult, coverage_weighting=COVERAGE_WEIGHTING,
                                           ablation=ablation, fixed_seed=fixed_seed, gamma=GAMMA, shapley=shapley,
-                                          genomic_location=genomic_location, num_cores=num_cores)
+                                          genomic_location=genomic_location, num_cores=num_cores,
+                                          vector_stat=vector_stat)
 
     hichiarep.preprocess(sample_data_dict, both_peak_support=False,
                         output_dir=output_dir, diagnostic_plots=diagnostic_plots)

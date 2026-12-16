@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import EngFormatter, FuncFormatter
 
 from .chrom_bin_data import ChromBinData
-from .binned_bedgraph import read_binned_max
+from .binned_bedgraph import read_binned
 
 log = logging.getLogger()
 
@@ -38,6 +38,9 @@ def nan_average(values, weights=None):
 # Window weightings of the weighted scores, in addition to the unweighted average
 #   beta : beta_i = n_live / N, the fraction of bins kept by the live bin mask (random_walk)
 WINDOW_WEIGHTINGS = ('beta',)
+
+# Statistics that bin the binding affinity: the maximum or the mean bedgraph value of each bin
+VECTOR_STATS = ('max', 'mean')
 
 # Ablations implemented in GenomeBinData ('None' is no ablation)
 ABLATIONS = ('None', 'Uniform', 'Uniform Random', 'Permute Binding', 'Identity', 'Uniform Structure',
@@ -566,7 +569,8 @@ class GenomeBinData:
         to_shuffle: bool = False,
         gamma: float = None,
         shapley: bool = False,
-        region: Tuple[str, int, int] = None
+        region: Tuple[str, int, int] = None,
+        vector_stat: str = 'max'
     ):
         """
         Loads in chromatin structure, binding affinity, and potentially peaks
@@ -648,6 +652,9 @@ class GenomeBinData:
             with this one window instead of the sliding windows (`window_size`, `window_stride`
             and `chroms_to_load` are ignored). The chromosome may be named with or without the
             'chr' prefix in each input file, and is keyed by `chrom` in `chrom_dict`
+        vector_stat : str
+            Statistic that bins the binding affinity (see `VECTOR_STATS`): the 'max' (default)
+            or the 'mean' bedgraph value over the bp of each bin
         """
         self.species_name = os.path.basename(chrom_size_file).split('.')[0]
         # Drop only the extension: names can contain dots (e.g. 'E12.5'), and cutting at the first
@@ -699,9 +706,9 @@ class GenomeBinData:
         to_remove = []
 
         # Read in binding affinity data
-        # Either the maximum of every bin (`binned_max`, the fast reader) or a pyBedGraph object
+        # Either the `vector_stat` of every bin (`binned`, the fast reader) or a pyBedGraph object
         bedgraph = None
-        binned_max = None
+        binned = None
         if region is not None:
             bedgraph = load_region_bedgraph(bedgraph_file, region_chrom, self.chrom_dict[region_chrom].size,
                                             min_bedgraph_value)
@@ -712,10 +719,11 @@ class GenomeBinData:
             if not is_bigwig and not score_peaks:
                 log.info(f'Reading in {bedgraph_file} ...')
                 # None for a bedgraph that only pyBedGraph reads
-                binned_max = read_binned_max(bedgraph_file, read_chrom_sizes(chrom_size_file), bin_size,
-                                             min_value=min_bedgraph_value, chroms_to_load=chroms_to_load)
+                binned = read_binned(bedgraph_file, read_chrom_sizes(chrom_size_file), bin_size,
+                                     min_value=min_bedgraph_value, chroms_to_load=chroms_to_load,
+                                     stat=vector_stat)
 
-            if binned_max is None:
+            if binned is None:
                 bedgraph = BedGraph(chrom_size_file, bedgraph_file,
                                     chroms_to_load=chroms_to_load,
                                     ignore_missing_bp=False,
@@ -787,13 +795,13 @@ class GenomeBinData:
         for chrom_name, chrom_data in self.chrom_dict.items():
 
             # BINDING AFFINITY
-            if binned_max is not None:
-                # Binned binding affinity of the whole chromosome, already computed by `read_binned_max`
-                if chrom_name not in binned_max:
+            if binned is not None:
+                # Binned binding affinity of the whole chromosome, already computed by `read_binned`
+                if chrom_name not in binned:
                     to_remove.append(chrom_name)
                     continue
 
-                node_weights = binned_max[chrom_name]
+                node_weights = binned[chrom_name]
             else:
                 if not bedgraph.has_chrom(chrom_name):
                     to_remove.append(chrom_name)
@@ -813,7 +821,7 @@ class GenomeBinData:
                 np.clip(end_list, 0, chrom_data.size, out=end_list)
 
                 node_weights = bedgraph.stats(start_list=start_list, end_list=end_list,
-                                               stat="max", chrom_name=chrom_name)
+                                               stat=vector_stat, chrom_name=chrom_name)
             np.nan_to_num(node_weights, nan=0.0, copy=False)
 
             if ba_mult != 1:

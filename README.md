@@ -173,6 +173,7 @@ The main program will then take the generated **pairs file** and **sample input 
 | `--diagnostic-plots` | bool (True) | Save diagnostic plots of peak arrays |
 | `--min-hic-value` | int (1) | Minimum Hi-C value to consider a valid interaction |
 | `--min-bedgraph-value` | int (1) | Minimum bedgraph value to consider valid binding affinity |
+| `--vector-stat` | str ("max") | Statistic that bins the binding affinity: "max" or "mean" bedgraph value of each bin |
 | `--do-output-graph` | bool (False) | Output processed .npy graphs for chr1 windows (debugging) |
 | `--genomic-location` | str ("all") | Compare a single region `chrom:start-end` (bp) instead of sliding windows over the genome (see [Comparing a single genomic region](#comparing-a-single-genomic-region)) |
 | `--shapley` | bool (False) | Also score each window with structure only (`W_S`) and binding only (`W_B`), and report `alpha_shapley`, the share of the window score attributed to structure. `random_walk` only, roughly triples the comparison time |
