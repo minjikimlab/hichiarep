@@ -1,4 +1,4 @@
 sample_name	time_taken
-GM12878_ctcf_chiapet_chr22_rep1	1.6679110527038574
-GM12878_rnapii_chiapet_chr22_rep1	5.894975185394287
-total	5.922939777374268
+GM12878_ctcf_chiapet_chr22_rep1	1.7464103698730469
+GM12878_rnapii_chiapet_chr22_rep1	0.5948600769042969
+total	1.774538516998291

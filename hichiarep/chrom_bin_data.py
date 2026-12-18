@@ -1221,6 +1221,10 @@ class ChromBinData:
         Coverage weighted adjacency matrices of the structure only (binding affinity
         replaced by ones) and binding only (structure replaced by the identity) variants
         of each window, for the Shapley attribution. None unless loaded with shapley=True
+    alignment : np.ndarray
+        A (M,) array of the alignment score of each window: the Pearson correlation between its
+        binding affinity and the marginal of its contacts with the whole chromosome
+        (see `genome_bin_data.alignment_score`). None unless loaded with alignment=True
     """
 
     def __init__(
@@ -1250,6 +1254,7 @@ class ChromBinData:
         self.node_weights = None # Populated later on
         self.adjacency_matrices_S = None # Populated later on (shapley=True only)
         self.adjacency_matrices_B = None # Populated later on (shapley=True only)
+        self.alignment = None # Populated later on (alignment=True only)
 
     def finish_init(self):
         """

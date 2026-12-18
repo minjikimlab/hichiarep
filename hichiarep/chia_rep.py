@@ -113,7 +113,8 @@ def compare(
     report_stationary_dist: bool = False,
     live_bin_rule: str = 'either',
     min_live_bins: int = 10,
-    shapley: bool = False
+    shapley: bool = False,
+    alignment: bool = False
 ) -> (score_dict, Dict[str, score_dict]):
     """
     Compares specified samples against each other. Specify comparisons in either
@@ -224,6 +225,12 @@ def compare(
         (nan if |W_SB| <= 0.1 or if a Shapley value is negative). Roughly triples the time
         of the comparisons, and the samples must be loaded with read_data(..., shapley=True).
         Only applies to method='random_walk' without subsampling (ssp=None)
+    alignment : bool
+        Whether to also report the alignment score of every window in each of the two samples
+        of a comparison. The per-window score files gain the columns alignment_1 and alignment_2
+        (first and second sample of the file name): the Pearson correlation between the binding
+        affinity of the window and the marginal of its contacts with the whole chromosome.
+        The samples must be loaded with read_data(..., alignment=True), which computes the scores
     Returns
     -------
     OrderedDict containing unweighted scores, and a dict (key: window weighting) of
@@ -329,7 +336,8 @@ def compare(
                                          live_bin_rule=live_bin_rule,
                                          min_live_bins=min_live_bins,
                                          shapley=shapley,
-                                         pool=pool)
+                                         pool=pool,
+                                         alignment=alignment)
 
             # Save values in OrderedDict
             for weighting, scores in scores_weighted.items():
@@ -585,7 +593,8 @@ def read_data(
     gamma: float = None,
     shapley: bool = False,
     num_cores: int = 1,
-    vector_stat: str = 'max'
+    vector_stat: str = 'max',
+    alignment: bool = False
 ) -> Dict[str, GenomeBinData]:
     """
     Reads all samples that are found in loop_data_dir.
@@ -654,6 +663,15 @@ def read_data(
     vector_stat : str
         Statistic that bins the binding affinity: the 'max' (default) or the 'mean' bedgraph
         value over the bp of each bin
+    alignment : bool
+        Whether to also compute the alignment score of every window of every sample: the Pearson
+        correlation between the binding affinity of the window and the marginal of its contacts
+        with the whole chromosome (see `genome_bin_data.alignment_score`), both as they are in the
+        input files. compare(..., alignment=True) adds the scores to the per-window score files,
+        and their mean, median and standard deviation over the windows of each sample are written
+        to {output_dir}/diagnostic/alignment_summary.txt, one line per sample with the number of
+        scored windows (see `output_alignment_summary`).
+        Reads the contact matrix of every whole chromosome once more
 
     Returns
     -------
@@ -761,7 +779,7 @@ def read_data(
                              min_hic_value=min_hic_value, min_bedgraph_value=min_bedgraph_value,
                              rng_seed=rng_seed_dict[sample_name], ba_mult=ba_mult, output_dir=output_dir, coverage_weighting=coverage_weighting,
                              ablation=ablation, ablation_hic_10x_rep2=ablation_hic_10x_rep2, to_shuffle=to_shuffle, gamma=gamma,
-                             shapley=shapley, region=region, vector_stat=vector_stat)
+                             shapley=shapley, region=region, vector_stat=vector_stat, alignment=alignment)
 
         load_args.append((sample_files[:num_files], chrom_size_file, num_peaks, shuffle_message, genome_kwargs))
 
@@ -784,7 +802,47 @@ def read_data(
             out_file.write(f'{sample_name}\t{sample_timing}\n')
         out_file.write(f'total\t{time.time() - total_start_time}\n')
 
+    if alignment:
+        output_alignment_summary(sample_data_dict, f'{output_dir}/diagnostic/alignment_summary.txt')
+
     return sample_data_dict
+
+
+def output_alignment_summary(
+    sample_dict: Dict[str, GenomeBinData],
+    file_path: str
+) -> None:
+    """
+    Outputs the summary of the alignment scores of each sample: a tab delimited file with one line
+    per sample holding the mean, the median and the (sample) standard deviation of its alignment
+    scores over the windows of all its chromosomes, and the number of those windows.
+    Windows without a score (nan) are left out
+
+    Parameters
+    ----------
+    sample_dict : OrderedDict[str, GenomeBinData]
+        Samples loaded with read_data(..., alignment=True)
+    file_path : str
+        File to write
+
+    Returns
+    -------
+    None
+    """
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
+    with open(file_path, 'w') as out_file:
+        out_file.write('sample_name\tmean\tmedian\tstd\tnum_windows\n')
+        for sample_name, sample_data in sample_dict.items():
+            # Scored windows of all chromosomes (none if no chromosome was loaded)
+            scores = np.concatenate([chrom_data.alignment for chrom_data in sample_data.chrom_dict.values()]
+                                    or [np.empty(0)])
+            scores = scores[~np.isnan(scores)]
+            mean = np.mean(scores) if scores.size else np.nan
+            median = np.median(scores) if scores.size else np.nan
+            std = np.std(scores, ddof=1) if scores.size > 1 else np.nan
+            out_file.write(f'{sample_name}\t{mean}\t{median}\t{std}\t{scores.size}\n')
+
+    log.info(f"Alignment summary has been written to {file_path}")
 
 
 def preprocess(

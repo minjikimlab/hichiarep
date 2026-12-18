@@ -69,10 +69,11 @@ REPORT_STATIONARY_DIST = False  # whether to report the distance of each random 
 @click.option('--shapley', default=False, type=bool)
 @click.option('--genomic-location', default='all', type=str)
 @click.option('--vector-stat', default='max', type=click.Choice(hichiarep.genome_bin_data.VECTOR_STATS))
+@click.option('--alignment', default=False, type=bool)
 def main(input_data_file, chrom_size_file, compare_list_file, window_size, bin_size, chroms_to_load,
          min_hic_value, min_bedgraph_value, do_output_graph, output_dir, window_stride, num_peaks,
          normalization, method, mu, compare_method, ba_mult, ssp, num_cores, diagnostic_plots,
-         ablation, fixed_seed, shapley, genomic_location, vector_stat):
+         ablation, fixed_seed, shapley, genomic_location, vector_stat, alignment):
 
     # Make the log file path within the output directory
     os.makedirs(output_dir, exist_ok=True)
@@ -88,7 +89,7 @@ def main(input_data_file, chrom_size_file, compare_list_file, window_size, bin_s
 
     # Names the folder of the results by the options that change them (not the fixed settings above)
     param_str = f'{window_size}.{bin_size}.{normalization}.{method}.{mu}.{compare_method}.{ba_mult}.{ssp}.{ablation}'
-    param_str += f'.{shapley}.{vector_stat}'
+    param_str += f'.{shapley}.{vector_stat}.{alignment}'
 
     if genomic_location != 'all':
         # Keep the outputs of each region apart, named by the window that is compared
@@ -103,7 +104,7 @@ def main(input_data_file, chrom_size_file, compare_list_file, window_size, bin_s
                                           min_hic_value=min_hic_value, min_bedgraph_value=min_bedgraph_value, ba_mult=ba_mult, coverage_weighting=COVERAGE_WEIGHTING,
                                           ablation=ablation, fixed_seed=fixed_seed, gamma=GAMMA, shapley=shapley,
                                           genomic_location=genomic_location, num_cores=num_cores,
-                                          vector_stat=vector_stat)
+                                          vector_stat=vector_stat, alignment=alignment)
 
     hichiarep.preprocess(sample_data_dict, both_peak_support=False,
                         output_dir=output_dir, diagnostic_plots=diagnostic_plots)
@@ -116,7 +117,7 @@ def main(input_data_file, chrom_size_file, compare_list_file, window_size, bin_s
                               num_cores=num_cores, param_str=param_str,
                               report_stationary_dist=REPORT_STATIONARY_DIST,
                               live_bin_rule=LIVE_BIN_RULE, min_live_bins=MIN_LIVE_BINS,
-                              shapley=shapley)
+                              shapley=shapley, alignment=alignment)
 
     hichiarep.output_to_csv(scores_weighted, scores_unweighted,
                            output_dir=output_dir, param_str=param_str)

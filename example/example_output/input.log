@@ -1,27 +1,27 @@
-INFO - 2026-12-16 02:37:01 - chia_rep.py:545 - Loading GM12878_ctcf_chiapet_chr22_rep1 ...
-INFO - 2026-12-16 02:37:01 - chia_rep.py:545 - Loading GM12878_rnapii_chiapet_chr22_rep1 ...
-INFO - 2026-12-16 02:37:01 - genome_bin_data.py:720 - Reading in /nfs/turbo/umms-minjilab/sionkim/chia_rep/example/example_data/GM12878_ctcf_chiapet_chr22_rep1_cov_ENCFF730GKJ.bedgraph ...
-INFO - 2026-12-16 02:37:01 - genome_bin_data.py:720 - Reading in /nfs/turbo/umms-minjilab/sionkim/chia_rep/example/example_data/GM12878_rnapii_chiapet_chr22_rep1_cov_ENCFF621IJG.bedgraph ...
-INFO - 2026-12-16 02:37:02 - binned_bedgraph.py:191 - Reading in chr22 ...
-INFO - 2026-12-16 02:37:02 - genome_bin_data.py:792 - GM12878_ctcf_chiapet_chr22_rep1_loops_ENCFF780PGS ablation="None" rng_seed=0
-INFO - 2026-12-16 02:37:02 - genome_bin_data.py:849 - Chromosome chr22 node weights shape (MxN): (20, 500)
-WARNING - 2026-12-16 02:37:02 - genome_bin_data.py:968 - No interactions found in chr22 for window 0 (0-5000000)
-WARNING - 2026-12-16 02:37:02 - genome_bin_data.py:968 - No interactions found in chr22 for window 1 (2500000-7500000)
-WARNING - 2026-12-16 02:37:02 - genome_bin_data.py:968 - No interactions found in chr22 for window 2 (5000000-10000000)
-INFO - 2026-12-16 02:37:02 - genome_bin_data.py:1060 - Chromosome chr22 adjacency matrices shape (MxNxN): (20, 500, 500)
-INFO - 2026-12-16 02:37:06 - binned_bedgraph.py:191 - Reading in chr22 ...
-INFO - 2026-12-16 02:37:06 - genome_bin_data.py:792 - GM12878_rnapii_chiapet_chr22_rep1_loops_ENCFF040KUS ablation="None" rng_seed=1
-INFO - 2026-12-16 02:37:06 - genome_bin_data.py:849 - Chromosome chr22 node weights shape (MxN): (20, 500)
-WARNING - 2026-12-16 02:37:06 - genome_bin_data.py:968 - No interactions found in chr22 for window 0 (0-5000000)
-WARNING - 2026-12-16 02:37:06 - genome_bin_data.py:968 - No interactions found in chr22 for window 1 (2500000-7500000)
-WARNING - 2026-12-16 02:37:06 - genome_bin_data.py:968 - No interactions found in chr22 for window 2 (5000000-10000000)
-WARNING - 2026-12-16 02:37:06 - genome_bin_data.py:968 - No interactions found in chr22 for window 3 (7500000-12500000)
-WARNING - 2026-12-16 02:37:06 - genome_bin_data.py:968 - No interactions found in chr22 for window 4 (10000000-15000000)
-INFO - 2026-12-16 02:37:06 - genome_bin_data.py:1060 - Chromosome chr22 adjacency matrices shape (MxNxN): (20, 500, 500)
-INFO - 2026-12-16 02:37:07 - chia_rep.py:306 - Compare GM12878_ctcf_chiapet_chr22_rep1_GM12878_rnapii_chiapet_chr22_rep1
-INFO - 2026-12-16 02:37:07 - genome_bin_data.py:1235 - Chromosomes to compare: ['chr22']
-INFO - 2026-12-16 02:37:07 - genome_bin_data.py:1249 - Comparing chr22 ...
-DEBUG - 2026-12-16 02:37:07 - genome_bin_data.py:1294 - chr22 comp values: [np.float64(0.47408768394265877), np.float64(0.4116891428360541)]
-DEBUG - 2026-12-16 02:37:07 - genome_bin_data.py:1345 - {'dist_beta_weighted': np.float64(0.47408768394265877), 'dist_unweighted': np.float64(0.4116891428360541)}
-INFO - 2026-12-16 02:37:07 - chia_rep.py:346 - GM12878_ctcf_chiapet_chr22_rep1_GM12878_rnapii_chiapet_chr22_rep1 random_walk: 0.412 (weighted beta: 0.474)
-INFO - 2026-12-16 02:37:07 - chia_rep.py:90 - Results have been written to example_output/5000000.10000.NONE.random_walk.5.0.spearman.1.None.None.False.max.all/scores
+INFO - 2026-12-18 16:13:04 - chia_rep.py:553 - Loading GM12878_rnapii_chiapet_chr22_rep1 ...
+INFO - 2026-12-18 16:13:04 - chia_rep.py:553 - Loading GM12878_ctcf_chiapet_chr22_rep1 ...
+INFO - 2026-12-18 16:13:04 - genome_bin_data.py:847 - Reading in /nfs/turbo/umms-minjilab/sionkim/chia_rep/example/example_data/GM12878_rnapii_chiapet_chr22_rep1_cov_ENCFF621IJG.bedgraph ...
+INFO - 2026-12-18 16:13:04 - genome_bin_data.py:847 - Reading in /nfs/turbo/umms-minjilab/sionkim/chia_rep/example/example_data/GM12878_ctcf_chiapet_chr22_rep1_cov_ENCFF730GKJ.bedgraph ...
+INFO - 2026-12-18 16:13:04 - binned_bedgraph.py:191 - Reading in chr22 ...
+INFO - 2026-12-18 16:13:04 - genome_bin_data.py:919 - GM12878_rnapii_chiapet_chr22_rep1_loops_ENCFF040KUS ablation="None" rng_seed=1
+INFO - 2026-12-18 16:13:04 - genome_bin_data.py:976 - Chromosome chr22 node weights shape (MxN): (20, 500)
+WARNING - 2026-12-18 16:13:04 - genome_bin_data.py:1095 - No interactions found in chr22 for window 0 (0-5000000)
+WARNING - 2026-12-18 16:13:04 - genome_bin_data.py:1095 - No interactions found in chr22 for window 1 (2500000-7500000)
+WARNING - 2026-12-18 16:13:04 - genome_bin_data.py:1095 - No interactions found in chr22 for window 2 (5000000-10000000)
+WARNING - 2026-12-18 16:13:04 - genome_bin_data.py:1095 - No interactions found in chr22 for window 3 (7500000-12500000)
+WARNING - 2026-12-18 16:13:04 - genome_bin_data.py:1095 - No interactions found in chr22 for window 4 (10000000-15000000)
+INFO - 2026-12-18 16:13:04 - genome_bin_data.py:1187 - Chromosome chr22 adjacency matrices shape (MxNxN): (20, 500, 500)
+INFO - 2026-12-18 16:13:05 - binned_bedgraph.py:191 - Reading in chr22 ...
+INFO - 2026-12-18 16:13:05 - genome_bin_data.py:919 - GM12878_ctcf_chiapet_chr22_rep1_loops_ENCFF780PGS ablation="None" rng_seed=0
+INFO - 2026-12-18 16:13:05 - genome_bin_data.py:976 - Chromosome chr22 node weights shape (MxN): (20, 500)
+WARNING - 2026-12-18 16:13:05 - genome_bin_data.py:1095 - No interactions found in chr22 for window 0 (0-5000000)
+WARNING - 2026-12-18 16:13:05 - genome_bin_data.py:1095 - No interactions found in chr22 for window 1 (2500000-7500000)
+WARNING - 2026-12-18 16:13:05 - genome_bin_data.py:1095 - No interactions found in chr22 for window 2 (5000000-10000000)
+INFO - 2026-12-18 16:13:05 - genome_bin_data.py:1187 - Chromosome chr22 adjacency matrices shape (MxNxN): (20, 500, 500)
+INFO - 2026-12-18 16:13:05 - chia_rep.py:313 - Compare GM12878_ctcf_chiapet_chr22_rep1_GM12878_rnapii_chiapet_chr22_rep1
+INFO - 2026-12-18 16:13:05 - genome_bin_data.py:1383 - Chromosomes to compare: ['chr22']
+INFO - 2026-12-18 16:13:05 - genome_bin_data.py:1402 - Comparing chr22 ...
+DEBUG - 2026-12-18 16:13:06 - genome_bin_data.py:1447 - chr22 comp values: [np.float64(0.47408768394265877), np.float64(0.4116891428360541)]
+DEBUG - 2026-12-18 16:13:06 - genome_bin_data.py:1502 - {'dist_beta_weighted': np.float64(0.47408768394265877), 'dist_unweighted': np.float64(0.4116891428360541)}
+INFO - 2026-12-18 16:13:06 - chia_rep.py:354 - GM12878_ctcf_chiapet_chr22_rep1_GM12878_rnapii_chiapet_chr22_rep1 random_walk: 0.412 (weighted beta: 0.474)
+INFO - 2026-12-18 16:13:06 - chia_rep.py:90 - Results have been written to example_output/5000000.10000.NONE.random_walk.5.0.spearman.1.None.None.False.max.False.all/scores

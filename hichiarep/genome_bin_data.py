@@ -314,6 +314,126 @@ def coverage_weighting_variation(A, b, method, gamma=None, print_debug=False, ou
     return out
 
 
+# A window with fewer live bins (bins with binding affinity or contacts) has no alignment score
+ALIGNMENT_MIN_LIVE_BINS = 10
+
+# Entries of the largest block of a chromosome contact matrix that `chromosome_marginal` reads at a time (8 bytes each)
+MAX_MARGINAL_BLOCK_ENTRIES = 5000000
+
+
+def chromosome_marginal(mzd, num_bins, bin_size, min_hic_value=1):
+    """
+    Marginal of the contact matrix of a whole chromosome of a .hic file: the sum of the contacts of
+    every bin with all the bins of the chromosome (itself included), not only with those of one window
+
+    The contacts are those of the windows: the normalization `mzd` was opened with, and the contacts
+    of a bin pair below `min_hic_value` left out. The matrix is read in blocks of rows
+
+    Parameters
+    ----------
+    mzd : hicstraw.MatrixZoomData
+        Observed contacts of the chromosome with itself at the binning resolution
+    num_bins : int
+        Number of bins of the chromosome
+    bin_size : int
+        Binning resolution
+    min_hic_value : int
+        Minimum Hi-C value to consider a valid interaction
+
+    Returns
+    -------
+    np.ndarray
+        (num_bins,) float64 array
+    """
+    marginal = np.zeros(num_bins)
+    last_bin_start = (num_bins - 1) * bin_size
+    first = 0
+    while first < num_bins:
+        # Rows [first, end) against the bins from `first` on. The matrix is symmetric, so the contacts of
+        # these rows with the bins before `first` were added when those bins were the rows
+        num_rows = max(1, min(num_bins - first, MAX_MARGINAL_BLOCK_ENTRIES // (num_bins - first)))
+        end = first + num_rows
+        block = mzd.getRecordsAsMatrix(first * bin_size, (end - 1) * bin_size, first * bin_size, last_bin_start)
+        # hicstraw returns a 1 x 1 matrix for a region without contacts
+        if block.shape == (num_rows, num_bins - first):
+            block[block < min_hic_value] = 0
+            marginal[first:end] += block.sum(axis=1)
+            # The same contacts, seen from the bins after these rows
+            marginal[end:] += block[:, num_rows:].sum(axis=0)
+        first = end
+
+    return marginal
+
+
+def loops_marginal(loops, num_bins):
+    """
+    Marginal of the loops of a whole chromosome of a .bedpe file: the sum of the loops of every bin
+    with all the bins of the chromosome (a loop within one bin counted once, as in the windows)
+
+    Parameters
+    ----------
+    loops : np.ndarray
+        (num_loops, 3) array of the binned anchors and the value of each loop (see `read_bedpe_and_bin`)
+    num_bins : int
+        Number of bins of the chromosome
+
+    Returns
+    -------
+    np.ndarray
+        (num_bins,) float64 array
+    """
+    head, tail = loops[:, 0].astype(np.int64), loops[:, 1].astype(np.int64)
+    inside = (head < num_bins) & (tail < num_bins)
+    head, tail, value = head[inside], tail[inside], loops[inside, 2]
+    different = head != tail
+    marginal = np.bincount(head, weights=value, minlength=num_bins)
+    marginal += np.bincount(tail[different], weights=value[different], minlength=num_bins)
+    return marginal
+
+
+def alignment_score(binding, marginal, min_live_bins=ALIGNMENT_MIN_LIVE_BINS):
+    """
+    Alignment score of one window of a sample: the Pearson correlation between the binding affinity
+    (coverage) of its bins and the marginal of their chromatin contacts
+
+        theory:  P(x) = sum_y P(x, y)
+
+    P(x, y) is the joint distribution of the two ends of a contact (the contact matrix divided by its sum),
+    whose marginal sum_y P(x, y) is the number of contact ends of each bin, and P(x) is the binding affinity.
+    The two are compared as PMFs over the bins of the window. A bin without binding affinity and without
+    contacts (e.g. unmappable) is left out: a block of them would count as agreement
+
+    Parameters
+    ----------
+    binding : np.ndarray
+        (N,) binding affinity of the bins of the window
+    marginal : np.ndarray
+        (N,) marginal of the contact matrix in those bins (see `chromosome_marginal`)
+    min_live_bins : int
+        The window has no score with fewer live bins. A bin is live if it has binding affinity or contacts
+
+    Returns
+    -------
+    float
+        The Pearson correlation, in [-1, 1]. np.nan for a window with fewer than `min_live_bins` live bins,
+        without binding affinity, without contacts, or with a constant binding affinity or marginal
+    """
+    binding = np.asarray(binding, dtype=np.float64)
+    marginal = np.asarray(marginal, dtype=np.float64)
+
+    live = (binding > 0) | (marginal > 0)
+    if live.sum() < min_live_bins or binding.sum() <= 0 or marginal.sum() <= 0:
+        return np.nan
+
+    q = binding[live] / binding.sum()
+    m = marginal[live] / marginal.sum()
+    # np.ptp is exactly 0 for a constant profile (its standard deviation can be a rounding error above 0)
+    if np.ptp(q) == 0 or np.ptp(m) == 0:
+        return np.nan
+
+    return float(np.corrcoef(q, m)[0, 1])
+
+
 def threshold_peaks(p_array, num_peaks, total_peaks, to_remove, chrom_name, base_ratio):
     """
     Thresholds the peaks, assuming that `p_array` is a 1D numpy array of peak values
@@ -570,7 +690,8 @@ class GenomeBinData:
         gamma: float = None,
         shapley: bool = False,
         region: Tuple[str, int, int] = None,
-        vector_stat: str = 'max'
+        vector_stat: str = 'max',
+        alignment: bool = False
     ):
         """
         Loads in chromatin structure, binding affinity, and potentially peaks
@@ -655,6 +776,12 @@ class GenomeBinData:
         vector_stat : str
             Statistic that bins the binding affinity (see `VECTOR_STATS`): the 'max' (default)
             or the 'mean' bedgraph value over the bp of each bin
+        alignment : bool
+            Whether to also compute the alignment score of every window (`ChromBinData.alignment`,
+            see `alignment_score`): the Pearson correlation between the binding affinity of its bins
+            and the marginal of their contacts with the whole chromosome (`chromosome_marginal`), which
+            reads the contact matrix of every whole chromosome once more. Both are taken as they are in
+            the input files, before any ablation, coverage weighting or peak filtering
         """
         self.species_name = os.path.basename(chrom_size_file).split('.')[0]
         # Drop only the extension: names can contain dots (e.g. 'E12.5'), and cutting at the first
@@ -1059,6 +1186,19 @@ class GenomeBinData:
             
             log.info(f'Chromosome {chrom_name} adjacency matrices shape (MxNxN): {A.shape}')
 
+            if alignment:
+                # Alignment score of every window: the binding affinity of its bins (float32, as it is stored
+                # for the window) against their marginal in the contact matrix of the whole chromosome. Both
+                # are those of the input files, unchanged by an ablation above or by the weighting below
+                num_bins = len(node_weights)
+                if is_bedpe:
+                    marginal = loops_marginal(loops, num_bins)
+                else:
+                    marginal = chromosome_marginal(mzd, num_bins, bin_size, min_hic_value)
+                chrom_data.alignment = np.array([
+                    alignment_score(node_weights[start_bin:end_bin].astype(np.float32), marginal[start_bin:end_bin])
+                    for start_bin, end_bin in chrom_data.window_indices])
+
             if shapley:
                 # Shapley attribution: the two ablated variants of every window, coverage weighted
                 # like the default graph below. Structure only: binding affinity replaced by ones.
@@ -1072,8 +1212,11 @@ class GenomeBinData:
 
             # WEIGH BY BINDING AFFINITY (coverage weighting)
             # A = weigh_adjacency_matrix_binding_affinity(A, b) # Pre-revision
-            A = coverage_weighting_variation(A, b, method=coverage_weighting, gamma=gamma, 
-                                             print_debug=True, output_dir=output_dir, chrom_name=chrom_name)
+            # The diagnostic of the weighting (f'{output_dir}/diagnostic/coverage_weighting_{chrom_name}.txt') is
+            # no longer written. The diagnostic folder now holds alignment_summary.txt (see chia_rep.read_data)
+            # A = coverage_weighting_variation(A, b, method=coverage_weighting, gamma=gamma,
+            #                                  print_debug=True, output_dir=output_dir, chrom_name=chrom_name)
+            A = coverage_weighting_variation(A, b, method=coverage_weighting, gamma=gamma)
 
             # List of pointers to sparse matrices
             chrom_data.adjacency_matrices = [coo_matrix(A[i]) for i in range(A.shape[0])]
@@ -1180,6 +1323,7 @@ class GenomeBinData:
             min_live_bins: int = 10,
             shapley: bool = False,
             pool=None,
+            alignment: bool = False,
     ) -> Dict[str, float]:
         """
         Compares this sample (genome bin data) to another sample (genome bin data)
@@ -1205,6 +1349,10 @@ class GenomeBinData:
         the per-window score files gain the columns W_S, W_B (scores of the structure only and
         binding only variants of the window pair, on the same live bins) and alpha_shapley, the
         share of the window score attributed to structure (see `shapley_decomposition`)
+
+        If `alignment` is True (both samples loaded with alignment=True), the per-window score files gain
+        the columns alignment_1 and alignment_2: the alignment score of the window in this sample and in
+        the other sample (see `alignment_score`), in the order of the two samples in the file name
 
         Samples loaded for a genomic region hold a single window, so the comparison value is
         the score of that window. Both samples must be loaded for the same region (or both for
@@ -1245,6 +1393,11 @@ class GenomeBinData:
                             f'not in {o_loop_data.sample_name}. Skipping '
                             f'{chrom_name}')
                 continue
+
+            if alignment and (self.chrom_dict[chrom_name].alignment is None
+                              or o_loop_data.chrom_dict[chrom_name].alignment is None):
+                log.error('The alignment scores need the samples to be loaded with alignment=True')
+                raise ValueError('The alignment scores need the samples to be loaded with alignment=True')
 
             log.info(f"Comparing {chrom_name} ...")
 
@@ -1301,12 +1454,14 @@ class GenomeBinData:
                 if report_stationary_dist else ''
             # Column names for the Shapley attribution
             shapley_cols = '\tW_S\tW_B\talpha_shapley' if shapley else ''
+            # Column names for the alignment score of the window in each of the two samples
+            alignment_cols = '\talignment_1\talignment_2' if alignment else ''
 
             with open(f'{output_dir}/{param_str}/scores/windows/'
                       f'{comparison_name}_{chrom_name}.txt', 'w') as out_file:
                 out_file.write(
                     f'chrom_name\twindow_start\twindow_end\t'
-                    f'{method}_score\tbeta\tbeta_pmf{stationary_dist_cols}{shapley_cols}\n')
+                    f'{method}_score\tbeta\tbeta_pmf{stationary_dist_cols}{shapley_cols}{alignment_cols}\n')
                 for i in range(len(dist_values_windows)):
                     window_start = window_starts[i]
                     window_end = window_ends[i]
@@ -1323,9 +1478,11 @@ class GenomeBinData:
                         alpha_shapley = shapley_decomposition(dist_value, W_S, W_B)['alpha'] \
                             if np.all(np.isfinite([dist_value, W_S, W_B])) else np.nan
                         shapley_values = f'\t{W_S}\t{W_B}\t{alpha_shapley}'
+                    alignment_values = f'\t{self.chrom_dict[chrom_name].alignment[i]}' \
+                                       f'\t{o_loop_data.chrom_dict[chrom_name].alignment[i]}' if alignment else ''
                     out_file.write(f'{chrom_name}\t{window_start}\t{window_end}'
                                    f'\t{dist_value}\t{weight}\t{beta_pmf[i]}'
-                                   f'{stationary_dist_values}{shapley_values}\n')
+                                   f'{stationary_dist_values}{shapley_values}{alignment_values}\n')
 
         with open(f'{output_dir}/{param_str}/scores/chromosomes/'
                   f'{comparison_name}.txt', 'w') as out_file:

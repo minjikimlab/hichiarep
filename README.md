@@ -177,6 +177,7 @@ The main program will then take the generated **pairs file** and **sample input 
 | `--do-output-graph` | bool (False) | Output processed .npy graphs for chr1 windows (debugging) |
 | `--genomic-location` | str ("all") | Compare a single region `chrom:start-end` (bp) instead of sliding windows over the genome (see [Comparing a single genomic region](#comparing-a-single-genomic-region)) |
 | `--shapley` | bool (False) | Also score each window with structure only (`W_S`) and binding only (`W_B`), and report `alpha_shapley`, the share of the window score attributed to structure. `random_walk` only, roughly triples the comparison time |
+| `--alignment` | bool (False) | Also report the alignment score of each sample in every window: the Pearson correlation between its binding affinity and the marginal of its chromatin contacts (the contacts of each bin with its whole chromosome). Adds the columns `alignment_1` and `alignment_2` to the window scores and writes `diagnostic/alignment_summary.txt`. Reads every chromosome of the chromatin structure once more while loading |
 | `--ablation` | str ("None") | Ablate the chromatin structure or enrichment signal: "None", "Uniform", "Uniform Random", "Permute Binding", "Identity", "Uniform Structure", "Expected", "Permute Structure", "Shuffle Binding", "Shuffle Structure" or "Shuffle Both" (for ablation studies) |
 | `--fixed-seed` | bool (False) | Use the same random seed for every sample in the randomized ablations instead of one seed per sample |
 
@@ -244,14 +245,14 @@ The two main outputs are
 2. Window scores (.txt)
 
 > ### Example
-> `example/example_output/5000000.10000.NONE.random_walk.5.0.spearman.1.None.None.False.max.all/scores/unweighted_scores.csv`
+> `example/example_output/5000000.10000.NONE.random_walk.5.0.spearman.1.None.None.False.max.False.all/scores/unweighted_scores.csv`
 > 
 > | Sample Name | GM12878_ctcf_chiapet_chr22_rep1 | GM12878_rnapii_chiapet_chr22_rep1 |
 > |-------------|----------------------------------|-----------------------------------|
 > | GM12878_ctcf_chiapet_chr22_rep1 | 0 | 0.4116891428360541 |
 > | GM12878_rnapii_chiapet_chr22_rep1 | 0.4116891428360541 | 0 |
 > 
-> `example/example_output/5000000.10000.NONE.random_walk.5.0.spearman.1.None.None.False.max.all/scores/windows/GM12878_ctcf_chiapet_chr22_rep1_loops_ENCFF780PGS_GM12878_rnapii_chiapet_chr22_rep1_loops_ENCFF040KUS_chr22.txt`
+> `example/example_output/5000000.10000.NONE.random_walk.5.0.spearman.1.None.None.False.max.False.all/scores/windows/GM12878_ctcf_chiapet_chr22_rep1_loops_ENCFF780PGS_GM12878_rnapii_chiapet_chr22_rep1_loops_ENCFF040KUS_chr22.txt`
 > 
 > ```
 > chrom_name	window_start	window_end	random_walk_score	beta	beta_pmf
@@ -271,6 +272,8 @@ The two main outputs are
 > ```
 > 
 > With `--shapley True`, the window scores gain the columns `W_S`, `W_B` and `alpha_shapley`.
+>
+> With `--alignment True`, the window scores gain the columns `alignment_1` and `alignment_2`, the alignment score of the window in the first and in the second sample of the file name, and `diagnostic/alignment_summary.txt` in the output directory lists the mean, median and standard deviation of the alignment score over the windows of each sample, with the number of windows that have a score.
 
 
 
